@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using SilentRunning.Core;
+using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.HighDefinition;
@@ -148,6 +149,14 @@ namespace SilentRunning.Rendering
             _ssao.intensity.Override(1.45f);
             _ssao.radius.Override(1.8f);
 
+            var contactShadows = _profile.Add<ContactShadows>(true);
+            contactShadows.enable.Override(true);
+            contactShadows.length.Override(0.45f);
+            contactShadows.maxDistance.Override(260f);
+
+            var ssgi = _profile.Add<GlobalIllumination>(true);
+            ssgi.enable.Override(true);
+
             _ssr = _profile.Add<ScreenSpaceReflection>(true);
             _ssr.enabled.Override(true);
             _ssr.enabledTransparent.Override(true);
@@ -265,7 +274,7 @@ namespace SilentRunning.Rendering
             _oceanWater = waterGo.AddComponent<WaterSurface>();
             _oceanWater.surfaceType = WaterSurfaceType.OceanSeaLake;
             _oceanWater.geometryType = WaterGeometryType.Infinite;
-            _oceanWater.cpuSimulation = false;
+            _oceanWater.cpuSimulation = true;
             _oceanWater.largeWindSpeed = 38f;
             _oceanWater.largeWindOrientationValue = 32f;
             _oceanWater.largeChaos = 0.86f;
@@ -359,6 +368,7 @@ namespace SilentRunning.Rendering
             mesh.uv = uvs;
             mesh.triangles = tris;
             mesh.RecalculateNormals();
+            mesh.RecalculateTangents();
             mesh.RecalculateBounds();
 
             var coastGo = new GameObject("MainlandCoastlineTerrain");
@@ -576,6 +586,20 @@ namespace SilentRunning.Rendering
         public float SampleApproximateWaveHeight(float x, float z, float timeSec)
         {
             if (_currentDomain == TheaterDomain.Space) return 0f;
+            if (_oceanWater != null)
+            {
+                var wsp = new WaterSearchParameters
+                {
+                    startPosition = new float3(x, 0f, z),
+                    targetPosition = new float3(x, 0f, z),
+                    error = 0.05f,
+                    maxIterations = 6
+                };
+                if (_oceanWater.FindWaterSurfaceHeight(wsp, out var wsr) && wsr.error < 50f)
+                {
+                    return wsr.height;
+                }
+            }
             float amp = _currentWeather == TimeOfDayPreset.ArcticStorm ? 2.15f : 0.95f;
             return (Mathf.Sin(x * 0.045f + timeSec * 1.35f) * 0.55f +
                     Mathf.Cos(z * 0.038f - timeSec * 1.15f) * 0.45f) * amp;

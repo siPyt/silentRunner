@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  getSpaceStealthArmorPbrSet,
+  getSubmarineAnechoicPbrSet,
+  getWeatheredShipHullPbrSet,
+} from '@/game/renderer/GrittyPbrTextureVault';
 import type { SubmarineRig, VesselRig } from '@/game/renderer/NavalModels';
 import type { SubmarineClassId, VesselBlueprintId, WeaponType } from '@/types/game';
 
@@ -18,188 +23,341 @@ function enableShadows(obj: THREE.Object3D): void {
 }
 
 /**
- * Builds a sleek sci-fi Stealth Space-Submarine (Eidolon / Specter / Reaper SSV)
- * with angular stealth chines, recessed radiator strips, twin fusion drive cones,
- * and an active holographic Phase-Cloak shell. Local +Z = Bow, -Z = Stern.
+ * Generates a 56-station razor-chined faceted diamond stealth fuselage with hard-edge split normals
+ * so every stealth armor facet catches sharp directional solar highlights.
+ */
+function createSleekChinedSpaceHullGeometry(
+  length: number,
+  maxHalfWidth: number,
+  maxHalfHeight: number,
+  stations = 56,
+): THREE.BufferGeometry {
+  const profile: Array<[number, number]> = [
+    [0, 1.0],
+    [0.62, 0.68],
+    [1.0, 0.06],
+    [0.58, -0.78],
+    [0, -0.92],
+    [-0.58, -0.78],
+    [-1.0, 0.06],
+    [-0.62, 0.68],
+    [0, 1.0],
+  ];
+  const segs = profile.length - 1;
+  const rawPos: number[] = [];
+  const rawUv: number[] = [];
+  const indices: number[] = [];
+
+  for (let s = 0; s <= stations; s++) {
+    const t = s / stations; // 0 = Stern (-Z), 1 = Needle Prow (+Z)
+    const z = (t - 0.5) * length;
+
+    let widthEnv = 1.0;
+    let heightEnv = 1.0;
+    if (t > 0.58) {
+      const u = (1 - t) / 0.42;
+      widthEnv = Math.pow(Math.max(0.012, u), 0.78);
+      heightEnv = Math.pow(Math.max(0.012, u), 0.65);
+    } else if (t < 0.16) {
+      const u = t / 0.16;
+      widthEnv = 0.68 + 0.32 * u;
+      heightEnv = 0.74 + 0.26 * u;
+    } else {
+      widthEnv = 1.0 - Math.sin((t - 0.25) * Math.PI * 1.4) * 0.06;
+    }
+
+    const noseDroop = t > 0.7 ? -Math.pow((t - 0.7) / 0.3, 2) * 0.78 : 0;
+
+    for (let p = 0; p <= segs; p++) {
+      const [px, py] = profile[p]!;
+      rawPos.push(px * maxHalfWidth * widthEnv, py * maxHalfHeight * heightEnv + noseDroop, z);
+      rawUv.push(t * 2.0, p / segs);
+    }
+  }
+
+  const stride = segs + 1;
+  for (let s = 0; s < stations; s++) {
+    const r0 = s * stride;
+    const r1 = (s + 1) * stride;
+    for (let c = 0; c < segs; c++) {
+      const i0 = r0 + c;
+      const i1 = i0 + 1;
+      const i2 = r1 + c;
+      const i3 = i2 + 1;
+      indices.push(i0, i1, i2);
+      indices.push(i1, i3, i2);
+    }
+  }
+
+  const indexed = new THREE.BufferGeometry();
+  indexed.setAttribute('position', new THREE.Float32BufferAttribute(rawPos, 3));
+  indexed.setAttribute('uv', new THREE.Float32BufferAttribute(rawUv, 2));
+  indexed.setIndex(indices);
+  const faceted = indexed.toNonIndexed();
+  indexed.dispose();
+  faceted.computeVertexNormals();
+  return faceted;
+}
+
+/**
+ * Builds a gritty, predatory hard-sci-fi Stealth Space Cruiser (UNSS Eidolon / Reaper / Specter):
+ * - 56-station razor-chined faceted stealth hull with 2K battle-scarred tungsten/gunmetal PBR
+ * - Twin forward spinal railgun mandible booms + electromagnetic accelerator coils
+ * - Low-profile armored CIC canopy with recessed MCRN tungsten-amber LIDAR visor
+ * - 10 flush VLS / Planet-Cracker MIRV doors, 4 rotary PDC gatlings & 8 RCS vernier quads
+ * - 4 glowing cherry-orange graphene thermal radiator vanes + twin ribbed Epstein fusion bells
+ * - Conformal Cherenkov Phase-Cloak emitter strips along hull chines
  */
 export function buildSpaceSubmarineMesh(classId: SubmarineClassId): SpaceSubRig {
   const root = new THREE.Group();
-  const length = classId === 'virginia' ? 40 : classId === 'seawolf' ? 42 : 36;
-  const width = classId === 'seawolf' ? 9.5 : 8.2;
+  const length = classId === 'virginia' ? 46 : classId === 'seawolf' ? 50 : 43;
+  const halfSpan = classId === 'seawolf' ? 6.2 : 5.5;
 
-  const stealthArmorMat = new THREE.MeshPhysicalMaterial({
-    color: classId === 'astute' ? 0x1a2234 : 0x1e293b,
-    roughness: 0.28,
-    metalness: 0.78,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.2,
+  const pbr = getSpaceStealthArmorPbrSet();
+  const carbonPbr = getSubmarineAnechoicPbrSet();
+
+  const stealthArmorMat = new THREE.MeshStandardMaterial({
+    color: classId === 'astute' ? 0xd8dee9 : 0xe2e8f0,
+    map: pbr.albedo,
+    normalMap: pbr.normal,
+    normalScale: new THREE.Vector2(1.4, 1.4),
+    roughnessMap: pbr.roughness,
+    metalnessMap: pbr.metalness,
+    roughness: 1.0,
+    metalness: 1.0,
     transparent: true,
     opacity: 1.0,
   });
 
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    roughness: 0.35,
-    metalness: 0.85,
+  const darkCarbonMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    map: carbonPbr.albedo,
+    normalMap: carbonPbr.normal,
+    roughnessMap: carbonPbr.roughness,
+    metalnessMap: carbonPbr.metalness,
+    roughness: 1.0,
+    metalness: 1.0,
     transparent: true,
     opacity: 1.0,
   });
 
-  const sensorStripMat = new THREE.MeshBasicMaterial({
-    color: 0x00e5ff,
+  const titaniumTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    roughness: 0.34,
+    metalness: 0.9,
     transparent: true,
-    opacity: 0.9,
+    opacity: 1.0,
+  });
+
+  const radiatorMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    emissive: 0xd93808,
+    emissiveIntensity: 0.72,
+    roughness: 0.65,
+    metalness: 0.4,
+    transparent: true,
+    opacity: 1.0,
+  });
+
+  // Gritty MCRN tactical tungsten-amber LIDAR visor
+  const lidarVisorMat = new THREE.MeshBasicMaterial({
+    color: 0xffb03a,
+    transparent: true,
+    opacity: 0.94,
   });
 
   const hullMeshes: THREE.Mesh[] = [];
 
-  // 1. Faceted Stealth Fuselage Spine (Hexagonal tapered hull)
-  const fuselageGeo = new THREE.ConeGeometry(width * 0.42, length, 6);
-  fuselageGeo.rotateX(Math.PI / 2);
-  fuselageGeo.scale(1.35, 0.58, 1.0);
+  // 1. 56-Station Razor-Chined Faceted Diamond Stealth Fuselage
+  const fuselageGeo = createSleekChinedSpaceHullGeometry(length, halfSpan * 0.68, 3.0, 56);
   const fuselage = new THREE.Mesh(fuselageGeo, stealthArmorMat);
   root.add(fuselage);
   hullMeshes.push(fuselage);
 
-  // Aft Engine Nacelle Block
-  const aftBody = new THREE.Mesh(
-    new THREE.BoxGeometry(width * 0.86, width * 0.36, length * 0.48),
-    stealthArmorMat,
-  );
-  aftBody.position.set(0, 0, -length * 0.22);
-  root.add(aftBody);
-  hullMeshes.push(aftBody);
-
-  // Swept Stealth Delta Chine Wings
+  // 2. Swept-Blade Stealth Chine Wings
   const wingShape = new THREE.Shape();
-  wingShape.moveTo(0, length * 0.22);
-  wingShape.lineTo(width * 1.05, -length * 0.32);
-  wingShape.lineTo(width * 0.92, -length * 0.44);
-  wingShape.lineTo(0, -length * 0.38);
-  wingShape.lineTo(-width * 0.92, -length * 0.44);
-  wingShape.lineTo(-width * 1.05, -length * 0.32);
+  wingShape.moveTo(0, length * 0.24);
+  wingShape.lineTo(halfSpan * 1.38, -length * 0.22);
+  wingShape.lineTo(halfSpan * 1.24, -length * 0.42);
+  wingShape.lineTo(0, -length * 0.34);
+  wingShape.lineTo(-halfSpan * 1.24, -length * 0.42);
+  wingShape.lineTo(-halfSpan * 1.38, -length * 0.22);
   wingShape.closePath();
 
   const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
-    depth: 0.55,
+    depth: 0.44,
     bevelEnabled: true,
     bevelSegments: 2,
-    bevelSize: 0.2,
-    bevelThickness: 0.18,
+    bevelSize: 0.22,
+    bevelThickness: 0.16,
   });
   wingGeo.rotateX(Math.PI / 2);
-  wingGeo.translate(0, 0.22, 0);
+  wingGeo.translate(0, 0.08, 0);
   const wings = new THREE.Mesh(wingGeo, stealthArmorMat);
   root.add(wings);
   hullMeshes.push(wings);
 
-  // Armored Command Bridge Canopy & Glowing Cyan Sensor Visor
-  const bridge = new THREE.Mesh(
-    new THREE.ConeGeometry(width * 0.24, length * 0.36, 4),
-    trimMat,
-  );
-  bridge.rotateX(Math.PI / 2);
-  bridge.rotation.z = Math.PI / 4;
-  bridge.position.set(0, width * 0.24, length * 0.08);
-  root.add(bridge);
-  hullMeshes.push(bridge);
-
-  const visor = new THREE.Mesh(
-    new THREE.BoxGeometry(width * 0.34, 0.24, length * 0.22),
-    sensorStripMat,
-  );
-  visor.position.set(0, width * 0.22, length * 0.16);
-  root.add(visor);
-
-  // Dorsal VLS Missile Bay Doors
-  for (let i = 0; i < 4; i++) {
-    const bay = new THREE.Mesh(
-      new THREE.BoxGeometry(width * 0.36, 0.18, 1.4),
-      trimMat,
+  // 3. Twin Forward Spinal Railgun Mandible Booms + Accelerator Coils
+  for (const sx of [-1.25, 1.25]) {
+    const boom = new THREE.Mesh(
+      new THREE.BoxGeometry(0.58, 0.72, length * 0.34),
+      darkCarbonMat,
     );
-    bay.position.set(0, width * 0.21, -2 - i * 2.2);
-    root.add(bay);
-    hullMeshes.push(bay);
+    boom.position.set(sx, 0.12, length * 0.36);
+    root.add(boom);
+    hullMeshes.push(boom);
+  }
+  for (let c = 0; c < 5; c++) {
+    const coil = new THREE.Mesh(
+      new THREE.TorusGeometry(0.54, 0.09, 8, 16),
+      titaniumTrimMat,
+    );
+    coil.position.set(0, 0.12, length * 0.24 + c * 1.85);
+    root.add(coil);
+    hullMeshes.push(coil);
   }
 
-  // Forward Articulated Canard Dive Planes
+  // 4. Low-Profile Sloped Armored CIC Canopy + Recessed Amber LIDAR Visor
+  const cicGeo = new THREE.CylinderGeometry(1.15, 2.15, length * 0.22, 4);
+  cicGeo.rotateY(Math.PI / 4);
+  cicGeo.rotateX(Math.PI / 2);
+  cicGeo.scale(1.0, 0.48, 1.0);
+  const cic = new THREE.Mesh(cicGeo, stealthArmorMat);
+  cic.position.set(0, 1.85, length * 0.1);
+  root.add(cic);
+  hullMeshes.push(cic);
+
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.16, 2.2), lidarVisorMat);
+  visor.position.set(0, 1.92, length * 0.19);
+  root.add(visor);
+
+  // 5. 10 Dorsal VLS / Planet-Cracker MIRV Silo Bay Doors
+  for (let i = 0; i < 10; i++) {
+    const side = (i % 2 === 0 ? -1 : 1) * 1.05;
+    const vz = -length * 0.24 + Math.floor(i / 2) * 2.3;
+    const vlsDoor = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.15, 1.5), titaniumTrimMat);
+    vlsDoor.position.set(side, 1.62, vz);
+    root.add(vlsDoor);
+    hullMeshes.push(vlsDoor);
+  }
+
+  // 6. 4 Retractable Rotary PDC Gatling Cheek Turrets + 8 RCS Vernier Quads
+  const pdcCoords: Array<[number, number, number]> = [
+    [-halfSpan * 0.64, 0.48, length * 0.08],
+    [halfSpan * 0.64, 0.48, length * 0.08],
+    [-halfSpan * 0.86, 0.28, -length * 0.22],
+    [halfSpan * 0.86, 0.28, -length * 0.22],
+  ];
+  for (const [px, py, pz] of pdcCoords) {
+    const cupola = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.48, 0.34, 12), titaniumTrimMat);
+    cupola.position.set(px, py, pz);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 1.45, 8), darkCarbonMat);
+    barrel.rotateX(Math.PI / 2 - 0.1);
+    barrel.position.set(px, py + 0.18, pz + 0.68);
+    root.add(cupola, barrel);
+    hullMeshes.push(cupola, barrel);
+  }
+
+  for (const rz of [length * 0.3, -length * 0.38]) {
+    for (const rx of [-halfSpan * 0.52, halfSpan * 0.52]) {
+      const rcs = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.34, 0.7), titaniumTrimMat);
+      rcs.position.set(rx, 0.2, rz);
+      root.add(rcs);
+      hullMeshes.push(rcs);
+    }
+  }
+
+  // 7. Forward Articulated Canards & 4 Swept Graphene Waste-Heat Radiator Vanes
   const divePlanes = new THREE.Group();
-  const canard = new THREE.Mesh(
-    new THREE.BoxGeometry(width * 0.95, 0.16, 1.8),
-    trimMat,
-  );
+  const canard = new THREE.Mesh(new THREE.BoxGeometry(halfSpan * 1.45, 0.14, 1.7), darkCarbonMat);
   divePlanes.add(canard);
-  divePlanes.position.set(0, 0, length * 0.28);
+  divePlanes.position.set(0, 0, length * 0.27);
   root.add(divePlanes);
   hullMeshes.push(canard);
 
-  // Twin Canting Tail Rudder Stabilizers
   const rudderFin = new THREE.Group();
-  for (const side of [-1, 1]) {
-    const fin = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, width * 0.42, 3.6),
-      stealthArmorMat,
-    );
-    fin.position.set(side * width * 0.42, width * 0.18, 0);
-    fin.rotation.z = -side * 0.38;
-    rudderFin.add(fin);
-    hullMeshes.push(fin);
+  for (const ang of [0.66, -0.66, 2.48, -2.48]) {
+    const vane = new THREE.Mesh(new THREE.BoxGeometry(0.14, 4.0, 4.8), radiatorMat);
+    vane.position.set(Math.sin(ang) * 2.2, Math.cos(ang) * 2.2, 0);
+    vane.rotation.z = -ang;
+    rudderFin.add(vane);
+    hullMeshes.push(vane);
   }
-  rudderFin.position.set(0, 0, -length * 0.41);
+  rudderFin.position.set(0, 0, -length * 0.34);
   root.add(rudderFin);
 
-  // Retractable Electro-Optical / Gravimetric Mast Sensor
+  // Retractable Electro-Optical / LIDAR Mast
   const periscopeMast = new THREE.Group();
-  const mastSensor = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.55, 1),
-    sensorStripMat,
-  );
-  mastSensor.position.y = 1.6;
+  const mastSensor = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), titaniumTrimMat);
+  mastSensor.position.y = 1.3;
   periscopeMast.add(mastSensor);
-  periscopeMast.position.set(0, width * 0.2, length * 0.08);
+  periscopeMast.position.set(0, 1.8, length * 0.08);
   root.add(periscopeMast);
 
-  // Twin Epstein/Ion Fusion Drive Bells + Blazing Blue Plumes
+  // 8. Twin Ribbed Epstein Fusion Drive Bells + Cooling Manifolds + Mach-Diamond Plumes
   const propeller = new THREE.Group();
   const thrusterGlows: THREE.Mesh[] = [];
-  for (const sx of [-width * 0.24, width * 0.24]) {
+  const driveZ = -length * 0.485;
+
+  for (const sx of [-1.95, 1.95]) {
     const bell = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.85, 1.35, 2.4, 18, 1, true),
-      trimMat,
+      new THREE.CylinderGeometry(1.15, 1.85, 3.8, 24, 1, true),
+      darkCarbonMat,
     );
     bell.rotateX(Math.PI / 2);
-    bell.position.set(sx, 0, -length * 0.48);
+    bell.position.set(sx, 0, driveZ);
     root.add(bell);
     hullMeshes.push(bell);
 
-    const coreGlow = new THREE.Mesh(
-      new THREE.ConeGeometry(1.1, 5.2, 16),
+    for (let m = 0; m < 3; m++) {
+      const collar = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.12, 8, 20), titaniumTrimMat);
+      collar.position.set(sx, 0, driveZ + 1.1 - m * 0.95);
+      root.add(collar);
+      hullMeshes.push(collar);
+    }
+
+    const outerPlume = new THREE.Mesh(
+      new THREE.ConeGeometry(1.45, 7.8, 18),
       new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.72,
+        depthWrite: false,
       }),
     );
-    coreGlow.rotateX(-Math.PI / 2);
-    coreGlow.position.set(sx, 0, -length * 0.48 - 2.6);
-    propeller.add(coreGlow);
-    thrusterGlows.push(coreGlow);
+    outerPlume.rotateX(-Math.PI / 2);
+    outerPlume.position.set(sx, 0, driveZ - 3.6);
+
+    const innerShock = new THREE.Mesh(
+      new THREE.ConeGeometry(0.75, 4.2, 14),
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      }),
+    );
+    innerShock.rotateX(-Math.PI / 2);
+    innerShock.position.set(sx, 0, driveZ - 2.1);
+
+    propeller.add(outerPlume, innerShock);
+    thrusterGlows.push(outerPlume, innerShock);
   }
   root.add(propeller);
 
-  // Holographic Active Phase-Cloak Distortion Wireframe Shell!
-  const cloakShellGeo = fuselageGeo.clone();
-  cloakShellGeo.scale(2.1, 1.35, 1.04);
+  // 9. Sleek Conformal Phase-Cloak Cherenkov Emitter Strips along Chines
+  const stripGeo = new THREE.BoxGeometry(halfSpan * 1.42, 0.22, length * 0.74);
   const cloakShell = new THREE.Mesh(
-    cloakShellGeo,
+    stripGeo,
     new THREE.MeshBasicMaterial({
-      color: 0x00e5ff,
+      color: 0x38bdf8,
       wireframe: true,
       transparent: true,
       opacity: 0.0,
       depthWrite: false,
     }),
   );
+  cloakShell.position.set(0, 0.1, -1.5);
   root.add(cloakShell);
 
   enableShadows(root);
@@ -218,33 +376,50 @@ export function buildSpaceSubmarineMesh(classId: SubmarineClassId): SpaceSubRig 
 }
 
 /**
- * Builds 3D Interplanetary Freighters, He-3 Supertankers, Centrifuge Luxury Liners,
- * Spinal Railgun Destroyers, Dreadnoughts, and Star-Carriers! Local +Z = Bow, -Z = Stern.
+ * Builds gritty, battle-scarred 3D Interplanetary Freighters, He-3 Supertankers,
+ * Centrifuge Liners, Spinal Railgun Destroyers, Dreadnoughts, and Star-Carriers.
  */
 export function buildSpaceVesselMesh(blueprintId: VesselBlueprintId): VesselRig {
   const root = new THREE.Group();
+  const stealthPbr = getSpaceStealthArmorPbrSet();
+  const rustPbr = getWeatheredShipHullPbrSet(true);
 
   const hullDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x334155,
-    roughness: 0.42,
-    metalness: 0.72,
+    color: 0x94a3b8,
+    map: stealthPbr.albedo,
+    normalMap: stealthPbr.normal,
+    roughnessMap: stealthPbr.roughness,
+    metalnessMap: stealthPbr.metalness,
+    roughness: 1.0,
+    metalness: 1.0,
   });
-  const hullLightMat = new THREE.MeshPhysicalMaterial({
+  const hullIndustrialMat = new THREE.MeshStandardMaterial({
+    color: 0x94a3b8,
+    map: rustPbr.albedo,
+    normalMap: rustPbr.normal,
+    roughnessMap: rustPbr.roughness,
+    metalnessMap: rustPbr.metalness,
+    roughness: 1.0,
+    metalness: 0.85,
+  });
+  const warshipArmorMat = new THREE.MeshStandardMaterial({
     color: 0xcbd5e1,
-    roughness: 0.35,
-    metalness: 0.58,
-    clearcoat: 0.45,
-  });
-  const warshipArmorMat = new THREE.MeshPhysicalMaterial({
-    color: 0x475569,
-    roughness: 0.38,
-    metalness: 0.68,
-    clearcoat: 0.35,
+    map: stealthPbr.albedo,
+    normalMap: stealthPbr.normal,
+    roughnessMap: stealthPbr.roughness,
+    metalnessMap: stealthPbr.metalness,
+    roughness: 1.0,
+    metalness: 1.0,
   });
   const hostileDriveMat = new THREE.MeshBasicMaterial({ color: 0xfb923c });
   const friendlyDriveMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
 
-  const addFusionEngines = (zPos: number, offsets: Array<[number, number]>, radius: number, hostile: boolean) => {
+  const addFusionEngines = (
+    zPos: number,
+    offsets: Array<[number, number]>,
+    radius: number,
+    hostile: boolean,
+  ) => {
     for (const [ox, oy] of offsets) {
       const nozzle = new THREE.Mesh(
         new THREE.CylinderGeometry(radius * 0.7, radius * 1.15, radius * 2.2, 16),
@@ -264,19 +439,20 @@ export function buildSpaceVesselMesh(blueprintId: VesselBlueprintId): VesselRig 
 
   switch (blueprintId) {
     case 'container_ship': {
-      // Interplanetary Truss Cargo Hauler with glowing modular pods
-      const spine = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.2, 92), hullDarkMat);
-      const bowCommand = new THREE.Mesh(new THREE.ConeGeometry(6.5, 16, 6), hullLightMat);
+      const spine = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.4, 92), hullIndustrialMat);
+      const bowCommand = new THREE.Mesh(new THREE.ConeGeometry(6.5, 16, 6), hullIndustrialMat);
       bowCommand.rotateX(Math.PI / 2);
       bowCommand.position.z = 48;
       root.add(spine, bowCommand);
 
-      const podColors = [0x0284c7, 0xd97706, 0x16a34a, 0xdc2626, 0x7c3aed];
+      const podColors = [0x475569, 0x7c2d12, 0x365314, 0x7f1d1d, 0x1e3a8a];
       for (let i = -3; i <= 3; i++) {
         const cMat = new THREE.MeshStandardMaterial({
           color: podColors[Math.abs(i) % podColors.length],
-          roughness: 0.45,
-          metalness: 0.5,
+          map: rustPbr.albedo,
+          normalMap: rustPbr.normal,
+          roughness: 0.72,
+          metalness: 0.55,
         });
         for (const angle of [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]) {
           const pod = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.4, 9.5), cMat);
@@ -291,19 +467,19 @@ export function buildSpaceVesselMesh(blueprintId: VesselBlueprintId): VesselRig 
 
     case 'supertanker':
     case 'lng_carrier': {
-      // Helium-3 / Cryogenic Spherical Tanker Megaship
-      const spine = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 108, 12), hullDarkMat);
+      const spine = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 108, 12), hullIndustrialMat);
       spine.rotateX(Math.PI / 2);
-      const radShield = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 1.5, 24), hullLightMat);
+      const radShield = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 1.5, 24), hullDarkMat);
       radShield.rotateX(Math.PI / 2);
       radShield.position.z = -44;
       root.add(spine, radShield);
 
-      const tankMat = new THREE.MeshPhysicalMaterial({
-        color: blueprintId === 'supertanker' ? 0xfbbf24 : 0xe2e8f0,
-        roughness: 0.22,
+      const tankMat = new THREE.MeshStandardMaterial({
+        color: blueprintId === 'supertanker' ? 0xb45309 : 0x94a3b8,
+        map: rustPbr.albedo,
+        normalMap: rustPbr.normal,
+        roughness: 0.42,
         metalness: 0.78,
-        clearcoat: 0.75,
       });
       for (let i = -2; i <= 2; i++) {
         const sphere = new THREE.Mesh(new THREE.SphereGeometry(7.8, 24, 18), tankMat);
@@ -316,41 +492,40 @@ export function buildSpaceVesselMesh(blueprintId: VesselBlueprintId): VesselRig 
     }
 
     case 'mega_yacht': {
-      // Luxury Star-Liner with Live Rotating Centrifugal Gravity Ring!
-      const hull = new THREE.Mesh(new THREE.ConeGeometry(4.8, 52, 16), hullLightMat);
-      hull.rotateX(Math.PI / 2);
-      hull.scale.set(1.1, 0.72, 1.0);
+      const hull = new THREE.Mesh(
+        createSleekChinedSpaceHullGeometry(54, 4.8, 3.2, 32),
+        warshipArmorMat,
+      );
       const gravityRing = new THREE.Mesh(
         new THREE.TorusGeometry(10.5, 1.4, 12, 36),
-        new THREE.MeshPhysicalMaterial({
-          color: 0xf8fafc,
-          emissive: 0x0ea5e9,
+        new THREE.MeshStandardMaterial({
+          color: 0x94a3b8,
+          emissive: 0xd97706,
           emissiveIntensity: 0.35,
-          roughness: 0.2,
-          metalness: 0.7,
+          roughness: 0.32,
+          metalness: 0.82,
         }),
       );
       gravityRing.position.z = -4;
       root.add(hull, gravityRing);
-      addFusionEngines(-26, [[0, 0]], 2.0, false);
+      addFusionEngines(-27, [[0, 0]], 2.0, false);
       enableShadows(root);
       return { root, heliRotor: gravityRing };
     }
 
     case 'aircraft_carrier': {
-      // System Fleet Star-Carrier (Twin Flight Pods + Glowing Launch Trench)
       const core = new THREE.Mesh(new THREE.BoxGeometry(16, 9, 118), warshipArmorMat);
       const portPod = new THREE.Mesh(new THREE.BoxGeometry(8.5, 6.5, 96), warshipArmorMat);
       portPod.position.set(16, 0, -4);
       const stbdPod = new THREE.Mesh(new THREE.BoxGeometry(8.5, 6.5, 96), warshipArmorMat);
       stbdPod.position.set(-16, 0, -4);
       const launchBayGlow = new THREE.Mesh(
-        new THREE.BoxGeometry(10, 2.8, 119),
-        new THREE.MeshBasicMaterial({ color: 0x0ea5e9 }),
+        new THREE.BoxGeometry(10, 2.4, 119),
+        new THREE.MeshBasicMaterial({ color: 0xea580c }),
       );
       const bridgeTower = new THREE.Mesh(new THREE.BoxGeometry(7, 9, 20), hullDarkMat);
       bridgeTower.position.set(0, 8.5, -18);
-      const radarSpinner = new THREE.Mesh(new THREE.BoxGeometry(7, 0.8, 0.8), hullLightMat);
+      const radarSpinner = new THREE.Mesh(new THREE.BoxGeometry(7, 0.8, 0.8), hullDarkMat);
       radarSpinner.position.set(0, 14, -18);
       root.add(core, portPod, stbdPod, launchBayGlow, bridgeTower, radarSpinner);
       addFusionEngines(-60, [[-12, 0], [0, 2], [0, -2], [12, 0]], 3.2, true);
@@ -360,33 +535,23 @@ export function buildSpaceVesselMesh(blueprintId: VesselBlueprintId): VesselRig 
 
     case 'akula_ssn':
     case 'borei_ssbn': {
-      // Enemy Stealth Void Hunter / Planet-Buster Cruiser
-      const len = blueprintId === 'borei_ssbn' ? 56 : 42;
+      const len = blueprintId === 'borei_ssbn' ? 58 : 44;
       const body = new THREE.Mesh(
-        new THREE.ConeGeometry(6.8, len, 4),
-        new THREE.MeshPhysicalMaterial({
-          color: 0x18181b,
-          roughness: 0.3,
-          metalness: 0.82,
-          clearcoat: 0.6,
-        }),
+        createSleekChinedSpaceHullGeometry(len, 5.2, 2.8, 40),
+        hullDarkMat,
       );
-      body.rotateX(Math.PI / 2);
-      body.rotation.z = Math.PI / 4;
-      body.scale.set(1.3, 0.55, 1.0);
       const redVisor = new THREE.Mesh(
-        new THREE.BoxGeometry(4.8, 0.35, len * 0.45),
+        new THREE.BoxGeometry(2.6, 0.28, 3.2),
         new THREE.MeshBasicMaterial({ color: 0xef4444 }),
       );
-      redVisor.position.y = 1.9;
+      redVisor.position.set(0, 1.55, len * 0.18);
       root.add(body, redVisor);
-      addFusionEngines(-len * 0.5, [[-2.4, 0], [2.4, 0]], 1.8, true);
+      addFusionEngines(-len * 0.5, [[-2.2, 0], [2.2, 0]], 1.8, true);
       enableShadows(root);
       return { root };
     }
 
     default: {
-      // Spinal Railgun Destroyer / Corvette / Heavy Plasma Dreadnought
       const scale =
         blueprintId === 'kirov_battlecruiser'
           ? 1.38
@@ -394,13 +559,10 @@ export function buildSpaceVesselMesh(blueprintId: VesselBlueprintId): VesselRig 
             ? 1.08
             : 0.86;
       const hull = new THREE.Mesh(
-        new THREE.ConeGeometry(7.2 * scale, 68 * scale, 6),
+        createSleekChinedSpaceHullGeometry(68 * scale, 6.8 * scale, 4.2 * scale, 40),
         warshipArmorMat,
       );
-      hull.rotateX(Math.PI / 2);
-      hull.scale.set(1.15, 0.68, 1.0);
 
-      // Twin Spinal Railgun Booms extending past the bow!
       for (const rx of [-2.4 * scale, 2.4 * scale]) {
         const rail = new THREE.Mesh(
           new THREE.BoxGeometry(0.9 * scale, 1.2 * scale, 26 * scale),
@@ -418,7 +580,7 @@ export function buildSpaceVesselMesh(blueprintId: VesselBlueprintId): VesselRig 
 
       const radarSpinner = new THREE.Mesh(
         new THREE.BoxGeometry(5.5 * scale, 0.7 * scale, 0.7 * scale),
-        hullLightMat,
+        warshipArmorMat,
       );
       radarSpinner.position.set(0, 8.2 * scale, -4 * scale);
 
@@ -433,26 +595,28 @@ export function buildSpaceVesselMesh(blueprintId: VesselBlueprintId): VesselRig 
 export function buildSpaceProjectileMesh(weaponType: WeaponType): THREE.Group {
   const group = new THREE.Group();
   if (weaponType === 'trident_nuke') {
-    // Orbital Planet-Cracker W88-X Antimatter-Boosted MIRV Ballistic Bus
+    const stealthPbr = getSpaceStealthArmorPbrSet();
     const body = new THREE.Mesh(
       new THREE.CylinderGeometry(1.05, 1.15, 9.5, 18),
       new THREE.MeshStandardMaterial({
-        color: 0x1e293b,
-        metalness: 0.85,
-        roughness: 0.22,
+        color: 0xcbd5e1,
+        map: stealthPbr.albedo,
+        normalMap: stealthPbr.normal,
+        metalness: 0.88,
+        roughness: 0.28,
       }),
     );
     body.rotateX(Math.PI / 2);
 
     const warheadBus = new THREE.Mesh(
       new THREE.ConeGeometry(1.08, 4.2, 18),
-      new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.6 }),
     );
     warheadBus.rotateX(Math.PI / 2);
     warheadBus.position.z = 6.8;
 
     const plasmaHalo = new THREE.Mesh(
-      new THREE.SphereGeometry(2.6, 16, 14),
+      new THREE.SphereGeometry(2.4, 16, 14),
       new THREE.MeshBasicMaterial({
         color: 0xf97316,
         transparent: true,
@@ -476,7 +640,7 @@ export function buildSpaceProjectileMesh(weaponType: WeaponType): THREE.Group {
     return group;
   }
 
-  const color = weaponType === 'mk48_torpedo' ? 0x00e5ff : 0xf97316;
+  const color = weaponType === 'mk48_torpedo' ? 0x38bdf8 : 0xf97316;
   const core = new THREE.Mesh(
     new THREE.SphereGeometry(0.95, 14, 12),
     new THREE.MeshBasicMaterial({ color: 0xffffff }),

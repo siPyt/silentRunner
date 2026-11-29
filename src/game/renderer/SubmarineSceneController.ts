@@ -1,8 +1,12 @@
 import { N8AOPostPass } from 'n8ao';
 import {
+  BlendFunction,
   BloomEffect,
+  BrightnessContrastEffect,
   EffectComposer,
   EffectPass,
+  HueSaturationEffect,
+  NoiseEffect,
   RenderPass,
   SMAAEffect,
   SMAAPreset,
@@ -149,17 +153,40 @@ export class SubmarineSceneController {
     this.composer.addPass(this.n8aoPass);
 
     const bloomEffect = new BloomEffect({
-      intensity: domain === 'space' ? 1.15 : 0.62,
-      luminanceThreshold: 0.82,
+      intensity: domain === 'space' ? 0.92 : 0.48,
+      luminanceThreshold: 0.86,
       luminanceSmoothing: 0.22,
       mipmapBlur: true,
     });
+    const colorGradeEffect = new HueSaturationEffect({
+      hue: 0.0,
+      saturation: domain === 'space' ? -0.14 : -0.22,
+    });
+    const contrastEffect = new BrightnessContrastEffect({
+      brightness: -0.02,
+      contrast: 0.14,
+    });
+    const filmGrainEffect = new NoiseEffect({
+      blendFunction: BlendFunction.OVERLAY,
+      premultiply: true,
+    });
+    filmGrainEffect.blendMode.opacity.value = 0.085;
+
     const smaaEffect = new SMAAEffect({ preset: SMAAPreset.HIGH });
-    const vignetteEffect = new VignetteEffect({ darkness: 0.3, offset: 0.36 });
+    const vignetteEffect = new VignetteEffect({ darkness: 0.36, offset: 0.34 });
     const toneMappingEffect = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
 
     this.composer.addPass(
-      new EffectPass(this.camera, bloomEffect, smaaEffect, vignetteEffect, toneMappingEffect),
+      new EffectPass(
+        this.camera,
+        bloomEffect,
+        colorGradeEffect,
+        contrastEffect,
+        filmGrainEffect,
+        smaaEffect,
+        vignetteEffect,
+        toneMappingEffect,
+      ),
     );
 
     if (domain === 'space') {

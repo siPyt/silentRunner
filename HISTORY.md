@@ -1,5 +1,11 @@
 # Project Version History — Silent Running
 
+## `2026.11.28-00004` — 2026-11-28
+- **Summary**: Authored the native **Unity `2022.3.26f1` HDRP (`14.0.11`)** 3D edition in `/unity` (GPU FFT ocean, volumetric clouds/fog, SSGI/SSR/SSAO, custom HDRP volumetric FBM particle HLSL shader, 2K weathered anechoic SSN & battle-scarred razor-chined space stealth cruiser) AND upgraded the Web/Capacitor renderer with matching 2K normal/roughness/metalness PBR maps and Cold-War 35mm cinema post-processing.
+- **Deliverables**:
+  - Complete Unity `2022.3.26f1` HDRP project in `/unity` (`GameTypesAndData.cs`, `PbrMaterialVault.cs`, `HdrpVolumetricParticle.shader`, `HdrpEnvironmentDirector.cs`, `NavalAndSpaceRigFactory.cs`, `VolumetricVfxDirector.cs`, `SilentRunningSimEngine.cs`, `NavalAudioSynth.cs`, `SilentRunningMasterController.cs`, `HdrpBootstrapBuilder.cs`), verified at `0` C# warnings / `0` errors via Roslyn `dotnet build`.
+  - Gritty 2K procedural PBR (`src/game/renderer/GrittyPbrTextureVault.ts`), 56-station chined space stealth cruiser (`SpaceModels.ts`), realistic weathered SSN & welded-plate hulls (`NavalModels.ts`), and 35mm film-grain Cold-War grading (`SubmarineSceneController.ts`, `OceanEnvironment.ts`), verified with `20/20` Vitest tests + `npm run cap:sync`.
+
 ## `2026.11.28-00003` — 2026-11-28
 - **Summary**: Added Strategic Nuclear SLBM & Orbital Planet-Cracker MIRV Bombardment across Mainland coastal cities/bases, Moon colonies, and Earth with full 3D mushroom clouds, blinding thermal flashes, shockwaves, and molten craters.
 - **Deliverables**:

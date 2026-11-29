@@ -1,6 +1,8 @@
-# Silent Running — Modern 3D Submarine Combat
+# Silent Running — Modern 3D Submarine & Space Stealth Combat
 
-**Silent Running** is a cross-platform 3D modern nuclear attack submarine (SSN) tactical action-simulation game built with **Ionic React**, **Capacitor**, and **Three.js (WebGL)** for **Apple iOS**, **Google Android**, and **Vercel Web / PWA**.
+**Silent Running** includes two complete 3D editions in one repository:
+1. **Native Desktop High-End 3D Engine ([`unity/`](./unity/README.md))**: Built in **Unity `2022.3.26f1` LTS (High Definition Render Pipeline `14.0.11`)** with GPU FFT Ocean swells, Volumetric Clouds/Fog, SSGI/SSR/SSAO, custom HLSL volumetric FBM particles, and `2048x1024` gritty PBR submarines & razor-chined space stealth cruisers.
+2. **Cross-Platform Web & Mobile Edition (`src/`, `ios/`, `android/`)**: Built with **Ionic React**, **Capacitor**, **Three.js**, and **`pmndrs/postprocessing` + `n8ao`** for **Apple iOS**, **Google Android**, and **Vercel Web / PWA**.
 
 ---
 

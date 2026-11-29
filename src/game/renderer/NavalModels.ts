@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import {
+  getSubmarineAnechoicPbrSet,
+  getWeatheredShipHullPbrSet,
+} from '@/game/renderer/GrittyPbrTextureVault';
 import type { SubmarineClassId, VesselBlueprintId, WeaponType } from '@/types/game';
 
 export interface SubmarineRig {
@@ -20,69 +24,6 @@ let cachedBridgeTex: THREE.CanvasTexture | null = null;
 let cachedContainerTex: THREE.CanvasTexture | null = null;
 let cachedFlightDeckTex: THREE.CanvasTexture | null = null;
 
-/**
- * Generates a high-resolution procedural submarine hull texture with anechoic tile seams,
- * sonar array windows, rescue hatches, torpedo shutters, and hull numbers.
- */
-function getSubmarineHullTexture(hullNumber: string): THREE.CanvasTexture {
-  const existing = subHullTexCache.get(hullNumber);
-  if (existing) return existing;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    // Rich dark graphite-navy composite hull base
-    const grad = ctx.createLinearGradient(0, 0, 0, 512);
-    grad.addColorStop(0, '#1f2937');
-    grad.addColorStop(0.55, '#17202c');
-    grad.addColorStop(1, '#111827');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 1024, 512);
-
-    // Subtle acoustic anechoic rubber tile grid
-    ctx.strokeStyle = 'rgba(7, 11, 19, 0.55)';
-    ctx.lineWidth = 1;
-    for (let y = 0; y < 512; y += 16) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(1024, y);
-      ctx.stroke();
-      const rowShift = (y / 16) % 2 === 0 ? 0 : 16;
-      for (let x = rowShift; x < 1024; x += 32) {
-        ctx.fillStyle =
-          (x + y) % 64 === 0 ? 'rgba(148, 163, 184, 0.035)' : 'rgba(0, 0, 0, 0.05)';
-        ctx.fillRect(x + 1, y + 1, 30, 14);
-      }
-    }
-
-    // White rescue escape trunk rings & waterline draft marks
-    ctx.strokeStyle = 'rgba(241, 245, 249, 0.35)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(320, 128, 22, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(740, 128, 18, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Flank conformal sonar array panels
-    ctx.fillStyle = 'rgba(14, 165, 233, 0.14)';
-    ctx.fillRect(420, 220, 260, 44);
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(420, 220, 260, 44);
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  subHullTexCache.set(hullNumber, tex);
-  return tex;
-}
-
 function getSailNumberTexture(hullDigits: string): THREE.CanvasTexture {
   const key = `sail-${hullDigits}`;
   const existing = subHullTexCache.get(key);
@@ -93,16 +34,16 @@ function getSailNumberTexture(hullDigits: string): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#1b2432';
+    ctx.fillStyle = '#151920';
     ctx.fillRect(0, 0, 256, 256);
-    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
     for (let y = 0; y < 256; y += 24) {
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(256, y);
       ctx.stroke();
     }
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
     ctx.font = 'bold 54px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(hullDigits, 128, 118);
@@ -245,6 +186,7 @@ function createLoftedNavalHull(
   const zSegs = 32;
   const vSegs = 10; // keel -> starboard rail, mirrored for port
   const positions: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
   const hw = beam / 2;
 
@@ -279,6 +221,7 @@ function createLoftedNavalHull(
       const x = side * hw * beamEnv * sectionFlare * (u === 0 ? 0 : 1);
 
       positions.push(x, y, z);
+      uvs.push(tz, heightFrac);
     }
   }
 
@@ -295,6 +238,7 @@ function createLoftedNavalHull(
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -361,41 +305,53 @@ export function buildSubmarineMesh(classId: SubmarineClassId): SubmarineRig {
   const hullRadius = classId === 'seawolf' ? 2.65 : classId === 'astute' ? 2.4 : 2.25;
   const hullNumber = classId === 'virginia' ? '774' : classId === 'seawolf' ? '21' : 'S119';
 
-  const hullMat = new THREE.MeshPhysicalMaterial({
-    color: classId === 'astute' ? '#222d3a' : '#263241',
-    map: getSubmarineHullTexture(hullNumber),
-    roughness: 0.38,
-    metalness: 0.42,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.2,
+  const subPbr = getSubmarineAnechoicPbrSet();
+
+  const hullMat = new THREE.MeshStandardMaterial({
+    color: classId === 'astute' ? '#cfd8e3' : '#d8e0ea',
+    map: subPbr.albedo,
+    normalMap: subPbr.normal,
+    normalScale: new THREE.Vector2(1.4, 1.4),
+    roughnessMap: subPbr.roughness,
+    metalnessMap: subPbr.metalness,
+    roughness: 1.0,
+    metalness: 1.0,
   });
 
-  const sailMat = new THREE.MeshPhysicalMaterial({
-    color: '#24303f',
+  const sailMat = new THREE.MeshStandardMaterial({
+    color: '#d8e0ea',
     map: getSailNumberTexture(hullNumber),
-    roughness: 0.4,
-    metalness: 0.4,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.22,
+    normalMap: subPbr.normal,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughnessMap: subPbr.roughness,
+    roughness: 0.95,
+    metalness: 0.25,
   });
 
-  const redAntiFoulingMat = new THREE.MeshPhysicalMaterial({
-    color: '#6b1d24',
-    roughness: 0.48,
-    metalness: 0.28,
-    clearcoat: 0.5,
+  const redAntiFoulingMat = new THREE.MeshStandardMaterial({
+    color: '#4c181b',
+    normalMap: subPbr.normal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.68,
+    metalness: 0.2,
   });
 
   const darkSteelMat = new THREE.MeshStandardMaterial({
-    color: '#0f172a',
-    roughness: 0.32,
-    metalness: 0.72,
+    color: '#18202c',
+    roughness: 0.42,
+    metalness: 0.78,
+  });
+
+  const rescueCollarMat = new THREE.MeshStandardMaterial({
+    color: '#cbd5e1',
+    roughness: 0.55,
+    metalness: 0.35,
   });
 
   const brassMat = new THREE.MeshStandardMaterial({
-    color: '#d97706',
-    roughness: 0.22,
-    metalness: 0.88,
+    color: '#9a6b2f',
+    roughness: 0.32,
+    metalness: 0.9,
   });
 
   // 1. High-resolution sculpted tear-drop pressure hull (64 axial stations x 48 radial segments)
@@ -447,29 +403,56 @@ export function buildSubmarineMesh(classId: SubmarineClassId): SubmarineRig {
   spineMesh.position.set(0, hullRadius * 0.76, hullLength * 0.02);
   root.add(spineMesh);
 
-  // Virginia Payload Module / Tomahawk VLS Deck Silo Doors
-  const vlsPairs = classId === 'virginia' ? 4 : 3;
+  // Virginia Payload Module / Tomahawk VLS Deck Silo Doors (12 beveled hatches)
+  const vlsPairs = classId === 'virginia' ? 6 : 5;
   for (let i = 0; i < vlsPairs; i++) {
-    for (const side of [-0.52, 0.52]) {
+    for (const side of [-0.54, 0.54]) {
       const siloRim = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.42, 0.44, 0.16, 20),
+        new THREE.CylinderGeometry(0.42, 0.45, 0.16, 20),
         darkSteelMat,
       );
-      siloRim.position.set(side, hullRadius * 1.04, hullLength * 0.05 - i * 1.45);
+      siloRim.position.set(side, hullRadius * 1.04, hullLength * 0.06 - i * 1.38);
       root.add(siloRim);
     }
   }
 
-  // Bow Spherical/Conformal Sonar Dome Accent & Torpedo Shutter Doors
+  // Fore & Aft Weathered White DSRV Rescue Escape Trunk Collars
+  for (const rz of [hullLength * 0.28, -hullLength * 0.24]) {
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.08, 8, 20), rescueCollarMat);
+    collar.rotateX(Math.PI / 2);
+    collar.position.set(0, hullRadius * 1.03, rz);
+    root.add(collar);
+  }
+
+  // 4 Bow 533mm Torpedo Muzzle Shutter Doors + Conformal Flank WAA Sonar Panels
+  for (let t = 0; t < 2; t++) {
+    for (const side of [-1, 1]) {
+      const shutter = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 1.65), darkSteelMat);
+      shutter.position.set(
+        side * hullRadius * 0.92,
+        -0.28 + t * 0.58,
+        hullLength * 0.32 - t * 0.9,
+      );
+      root.add(shutter);
+    }
+  }
+
+  const waaMat = new THREE.MeshStandardMaterial({ color: '#090d14', roughness: 0.32, metalness: 0.25 });
+  for (let p = 0; p < 3; p++) {
+    for (const side of [-1, 1]) {
+      const waa = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.85, 3.4), waaMat);
+      waa.position.set(side * hullRadius * 0.98, -0.15, -hullLength * 0.14 + p * 5.2);
+      root.add(waa);
+    }
+  }
+
+  // Bow Spherical Composite Acoustic Sonar Dome Cap (matte ebony composite, zero neon glow!)
   const sonarChin = new THREE.Mesh(
     new THREE.SphereGeometry(hullRadius * 0.92, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.42),
-    new THREE.MeshPhysicalMaterial({
-      color: '#0e2942',
-      emissive: '#0284c7',
-      emissiveIntensity: 0.18,
-      roughness: 0.25,
-      metalness: 0.5,
-      clearcoat: 0.9,
+    new THREE.MeshStandardMaterial({
+      color: '#0a0e14',
+      roughness: 0.28,
+      metalness: 0.2,
     }),
   );
   sonarChin.rotation.x = Math.PI / 2;
@@ -528,7 +511,13 @@ export function buildSubmarineMesh(classId: SubmarineClassId): SubmarineRig {
   sensorTurret.position.set(0, 4.15, 0);
   const opticsLens = new THREE.Mesh(
     new THREE.SphereGeometry(0.18, 14, 14),
-    new THREE.MeshBasicMaterial({ color: '#38bdf8' }),
+    new THREE.MeshStandardMaterial({
+      color: '#064e3b',
+      emissive: '#10b981',
+      emissiveIntensity: 0.35,
+      roughness: 0.08,
+      metalness: 0.9,
+    }),
   );
   opticsLens.position.set(0, 4.18, 0.2);
 
@@ -566,6 +555,15 @@ export function buildSubmarineMesh(classId: SubmarineClassId): SubmarineRig {
   const sternH = new THREE.Mesh(sternHGeo, hullMat);
   sternH.position.set(0, 0, sternZ + 0.7);
   root.add(sternH);
+
+  // TB-29 Towed-Array Fairing Pod on Starboard Stabilizer Tip
+  const tb29Pod = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.22, 3.8, 8, 14),
+    hullMat,
+  );
+  tb29Pod.rotateX(Math.PI / 2);
+  tb29Pod.position.set(-hullRadius * 1.42, 0, sternZ + 0.4);
+  root.add(tb29Pod);
 
   const rudderFin = new THREE.Group();
   const sternVGeo = createHydrofoilGeometry(2.4, 0.16, hullRadius * 2.75);
@@ -639,12 +637,16 @@ export function buildVesselMesh(blueprintId: VesselBlueprintId): VesselRig {
   if (blueprintId === 'akula_ssn' || blueprintId === 'borei_ssbn') {
     const len = blueprintId === 'borei_ssbn' ? 48 : 38;
     const rad = blueprintId === 'borei_ssbn' ? 3.0 : 2.45;
-    const hullMat = new THREE.MeshPhysicalMaterial({
-      color: '#19212c',
-      map: getSubmarineHullTexture(blueprintId === 'borei_ssbn' ? '554' : '335'),
-      roughness: 0.4,
-      metalness: 0.4,
-      clearcoat: 0.68,
+    const subPbr = getSubmarineAnechoicPbrSet();
+    const hullMat = new THREE.MeshStandardMaterial({
+      color: '#cfd8e3',
+      map: subPbr.albedo,
+      normalMap: subPbr.normal,
+      normalScale: new THREE.Vector2(1.35, 1.35),
+      roughnessMap: subPbr.roughness,
+      metalnessMap: subPbr.metalness,
+      roughness: 1.0,
+      metalness: 1.0,
     });
     const redKeelMat = new THREE.MeshStandardMaterial({
       color: '#7f1d1d',
@@ -713,13 +715,22 @@ export function buildVesselMesh(blueprintId: VesselBlueprintId): VesselRig {
     const hw = beam / 2;
     const hl = length / 2;
 
-    // 1. Lofted flared upper hull (waterline 0 -> sheer rail +freeboard)
+    // 1. Lofted flared upper hull with welded steel plate seams, rust streaks & salt grime PBR!
+    const isMerchant =
+      blueprintId === 'container_ship' ||
+      blueprintId === 'supertanker' ||
+      blueprintId === 'lng_carrier';
+    const shipPbr = getWeatheredShipHullPbrSet(isMerchant);
     const upperGeo = createLoftedNavalHull(length, beam, -0.1, freeboard, length * 0.055);
-    const upperMat = new THREE.MeshPhysicalMaterial({
+    const upperMat = new THREE.MeshStandardMaterial({
       color: hullColor,
-      roughness: 0.42,
-      metalness: 0.36,
-      clearcoat: 0.45,
+      map: shipPbr.albedo,
+      normalMap: shipPbr.normal,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      roughnessMap: shipPbr.roughness,
+      metalnessMap: shipPbr.metalness,
+      roughness: 1.0,
+      metalness: 0.85,
       side: THREE.DoubleSide,
     });
     root.add(new THREE.Mesh(upperGeo, upperMat));
