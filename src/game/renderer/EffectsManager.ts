@@ -103,6 +103,19 @@ const VOLUMETRIC_PUFF_FRAG = /* glsl */ `
       // Boost HDR emissive intensity on early detonation frames so BloomEffect catches the blast
       col *= 1.0 + (1.0 - uAgeNorm) * heat * 2.4;
       alpha *= clamp(0.45 + turb * 0.75, 0.0, 1.0);
+    } else if (uMode > 3.5) {
+      // 4: Thermonuclear Plasma Fireball & Mushroom Cap Crown (ultra-bright HDR core -> atomic violet/gold -> pyroclastic ash)
+      float heat = clamp((1.05 - dist * 0.82) * (1.25 - uAgeNorm * 0.78) + (turb - 0.42) * 0.65, 0.0, 1.0);
+      vec3 darkAsh = vec3(0.11, 0.09, 0.10);
+      vec3 magma = vec3(0.95, 0.22, 0.04);
+      vec3 solarGold = vec3(1.4, 0.78, 0.18);
+      vec3 plasmaWhite = vec3(2.2, 2.05, 1.85);
+
+      col = mix(darkAsh, magma, smoothstep(0.08, 0.34, heat));
+      col = mix(col, solarGold, smoothstep(0.34, 0.66, heat));
+      col = mix(col, plasmaWhite, smoothstep(0.66, 0.92, heat));
+      col *= 1.0 + (1.0 - smoothstep(0.0, 0.45, uAgeNorm)) * heat * 3.8;
+      alpha *= clamp(0.58 + turb * 0.65, 0.0, 1.0);
     } else if (uMode < 1.5) {
       // 1: Billowing dark oil/hull smoke with subtle warm base bounce
       float shade = mix(0.06, 0.24, turb * (1.0 - dist * 0.35));
@@ -515,6 +528,155 @@ export class EffectsManager {
 
   spawnSonarPulseRing(pos: Vec3, hostile = false): void {
     this.spawnRing(pos, hostile ? '#f87171' : '#00e5ff', 680, 2.5);
+  }
+
+  /**
+   * Spawns a colossal multi-stage 3D Thermonuclear Detonation:
+   * - Blinding HDR plasma fireball dome (expanding to 540m)
+   * - Towering 850m incandescent mushroom cloud stem
+   * - Rolling 760m toroidal pyroclastic mushroom cap crown
+   * - Dual elevated Wilson condensation vapor rings + 2,600m supersonic blast shockwave
+   */
+  spawnNuclearDetonation(pos: Vec3, isSpace = false): void {
+    // 1. Blinding primary thermonuclear plasma dome
+    for (let i = 0; i < 6; i++) {
+      const plasmaMat = this.createPuffMaterial(4.0, 0.99);
+      const dome = new THREE.Mesh(this.sharedQuadGeo, plasmaMat);
+      dome.position.set(
+        pos.x + (Math.random() - 0.5) * 35,
+        pos.y + 18 + i * 12,
+        pos.z + (Math.random() - 0.5) * 35,
+      );
+      this.group.add(dome);
+      this.puffs.push({
+        mesh: dome,
+        kind: 'fireball',
+        velocity: new THREE.Vector3(
+          (Math.random() - 0.5) * 18,
+          isSpace ? (Math.random() - 0.5) * 18 : 16 + i * 4,
+          (Math.random() - 0.5) * 18,
+        ),
+        age: 0,
+        maxAge: isSpace ? 9.5 : 12.0,
+        startScale: 55 + i * 12,
+        endScale: 460 + i * 35,
+        aspectY: 1.0,
+        spinSpeed: (Math.random() - 0.5) * 0.65,
+        rotationZ: Math.random() * Math.PI * 2,
+      });
+    }
+
+    // 2. Iconic Rising Mushroom Stem + Toroidal Anvil Mushroom Cap!
+    if (!isSpace) {
+      // Mushroom Stem (tall glowing updraft trunk)
+      for (let s = 0; s < 3; s++) {
+        const stemMat = this.createPuffMaterial(4.0, 0.92);
+        const stem = new THREE.Mesh(this.sharedPlumeGeo, stemMat);
+        stem.position.set(
+          pos.x + (Math.random() - 0.5) * 18,
+          pos.y,
+          pos.z + (Math.random() - 0.5) * 18,
+        );
+        this.group.add(stem);
+        this.puffs.push({
+          mesh: stem,
+          kind: 'plume',
+          velocity: new THREE.Vector3(0, 8 + s * 2, 0),
+          age: 0,
+          maxAge: 21.0,
+          startScale: 85,
+          endScale: 310 + s * 30,
+          aspectY: 2.65,
+          spinSpeed: 0,
+          rotationZ: 0,
+        });
+      }
+
+      // Rolling Toroidal Mushroom Cap Crown (ring of giant rising anvil lobes)
+      const capLobes = 14;
+      for (let c = 0; c < capLobes; c++) {
+        const ang = (c / capLobes) * Math.PI * 2;
+        const ringRad = c < 10 ? 115 : 42;
+        const capMat = this.createPuffMaterial(c % 3 === 0 ? 1.0 : 4.0, 0.95);
+        const capMesh = new THREE.Mesh(this.sharedQuadGeo, capMat);
+        capMesh.position.set(
+          pos.x + Math.cos(ang) * ringRad * 0.35,
+          pos.y + 95 + (c % 3) * 28,
+          pos.z + Math.sin(ang) * ringRad * 0.35,
+        );
+        this.group.add(capMesh);
+        this.puffs.push({
+          mesh: capMesh,
+          kind: 'fireball',
+          velocity: new THREE.Vector3(
+            Math.cos(ang) * 14,
+            34 + (c % 3) * 4.5,
+            Math.sin(ang) * 14,
+          ),
+          age: 0,
+          maxAge: 22.0,
+          startScale: 90,
+          endScale: 390 + (c % 2) * 55,
+          aspectY: 0.78,
+          spinSpeed: (c % 2 === 0 ? 1 : -1) * 0.35,
+          rotationZ: Math.random() * Math.PI * 2,
+        });
+      }
+
+      // Base Pyroclastic Skirt Surge
+      for (let b = 0; b < 8; b++) {
+        const ang = (b / 8) * Math.PI * 2;
+        const skirtMat = this.createPuffMaterial(1.0, 0.85);
+        const skirt = new THREE.Mesh(this.sharedQuadGeo, skirtMat);
+        skirt.position.set(pos.x, pos.y + 18, pos.z);
+        this.group.add(skirt);
+        this.puffs.push({
+          mesh: skirt,
+          kind: 'smoke',
+          velocity: new THREE.Vector3(Math.cos(ang) * 32, 4.5, Math.sin(ang) * 32),
+          age: 0,
+          maxAge: 16.0,
+          startScale: 65,
+          endScale: 290,
+          aspectY: 0.65,
+          spinSpeed: (Math.random() - 0.5) * 0.5,
+          rotationZ: Math.random() * Math.PI * 2,
+        });
+      }
+
+      // Dual Elevated White Wilson Condensation Cloud Rings!
+      this.spawnRing({ x: pos.x, y: pos.y + 230, z: pos.z }, '#f8fafc', 720, 6.5);
+      this.spawnRing({ x: pos.x, y: pos.y + 430, z: pos.z }, '#e2e8f0', 960, 8.0);
+    } else {
+      // Space Planetary / Moon Orbital Plasma Ejecta Plume & Antimatter Nova Cloud
+      for (let c = 0; c < 14; c++) {
+        const ang = (c / 14) * Math.PI * 2;
+        const novaMat = this.createPuffMaterial(4.0, 0.96);
+        const nova = new THREE.Mesh(this.sharedQuadGeo, novaMat);
+        nova.position.set(pos.x, pos.y, pos.z);
+        this.group.add(nova);
+        this.puffs.push({
+          mesh: nova,
+          kind: 'fireball',
+          velocity: new THREE.Vector3(
+            Math.cos(ang) * 28,
+            (Math.random() - 0.3) * 26,
+            Math.sin(ang) * 28 + 14,
+          ),
+          age: 0,
+          maxAge: 16.0,
+          startScale: 80,
+          endScale: 440,
+          aspectY: 1.0,
+          spinSpeed: (Math.random() - 0.5) * 0.6,
+          rotationZ: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+
+    // Primary Supersonic Blast Wave & Secondary Thermal Shockwave Rings
+    this.spawnRing({ x: pos.x, y: pos.y + 2, z: pos.z }, '#fef08a', 1450, 5.2);
+    this.spawnRing({ x: pos.x, y: pos.y + 6, z: pos.z }, '#fb923c', 980, 7.0);
   }
 
   private spawnRing(pos: Vec3, colorHex: string, maxScale: number, maxAge: number): void {

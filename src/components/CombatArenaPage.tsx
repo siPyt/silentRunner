@@ -51,6 +51,9 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
   const [periscopeSensor, setPeriscopeSensor] = useState<PeriscopeSensorMode>('optical');
   const [periscopeBearing, setPeriscopeBearing] = useState(0);
   const [spawnerOpen, setSpawnerOpen] = useState(false);
+  const [nukeMenuOpen, setNukeMenuOpen] = useState(false);
+  const [nukeWitnessActive, setNukeWitnessActive] = useState(false);
+  const [nukeFlashAlpha, setNukeFlashAlpha] = useState(0);
   const [debriefOpen, setDebriefOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() => careerStore.getProfile().soundEnabled);
 
@@ -99,6 +102,10 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
           engine.selectTarget(pickedVesselId);
           void platformService.impactLight();
         },
+        (pickedLandId) => {
+          engine.selectLandTarget(pickedLandId);
+          void platformService.impactLight();
+        },
       );
       sceneCtrlRef.current = sceneCtrl;
     } catch (err) {
@@ -114,6 +121,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
         tubes: initialSnap.player.tubes.map((t) => ({ ...t })),
       },
       vessels: initialSnap.vessels.map((v) => ({ ...v })),
+      landTargets: initialSnap.landTargets.map((lt) => ({ ...lt })),
       projectiles: initialSnap.projectiles.map((pr) => ({ ...pr })),
       objectives: initialSnap.objectives.map((o) => ({ ...o })),
       recentEvents: [...initialSnap.recentEvents],
@@ -170,6 +178,17 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
         } else if (ev.type === 'missile_launch' || ev.type === 'missile_broach') {
           soundEngine.playMissileLaunch();
           void platformService.impactLight();
+        } else if (ev.type === 'nuclear_launch') {
+          soundEngine.playNuclearLaunch();
+          void platformService.impactHeavy();
+        } else if (ev.type === 'nuclear_detonation') {
+          if (timeScaleRef.current > 1) {
+            timeScaleRef.current = 1;
+            setTimeScale(1);
+          }
+          soundEngine.playNuclearDetonation();
+          void platformService.impactHeavy();
+          setNukeFlashAlpha(0.88);
         } else if (ev.type === 'explosion_hit' || ev.type === 'vessel_sunk') {
           soundEngine.playExplosion(ev.magnitude ?? 1.0);
           void platformService.impactHeavy();
@@ -206,7 +225,9 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
           setPeriscopeBearing(sceneCtrl.getPeriscopeBearingDeg());
           setProjectedMarkers(sceneCtrl.getProjectedMarkers());
           setOrbitIsOffset(sceneCtrl.isOrbitOffset());
+          setNukeWitnessActive(sceneCtrl.hasActiveNukeWitness());
         }
+        setNukeFlashAlpha((prev) => (prev > 0.01 ? Math.max(0, prev - 0.14) : 0));
         setSnapshot({
           ...snap,
           player: {
@@ -214,6 +235,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
             tubes: snap.player.tubes.map((t) => ({ ...t })),
           },
           vessels: snap.vessels.map((v) => ({ ...v })),
+          landTargets: snap.landTargets.map((lt) => ({ ...lt })),
           projectiles: snap.projectiles.map((pr) => ({ ...pr })),
           objectives: snap.objectives.map((o) => ({ ...o })),
           recentEvents: [...snap.recentEvents],
@@ -276,6 +298,9 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
         case 't':
           handleLaunchMissile('tomahawk_strike');
           break;
+        case 'n':
+          handleLaunchNuke();
+          break;
         case 'p':
           engine.triggerActivePing();
           break;
@@ -336,6 +361,21 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     engine.fireVlsMissile(weaponType);
   };
 
+  const handleLaunchNuke = (explicitTargetId?: string) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const snap = engine.getSnapshot();
+    if (snap.domain !== 'space' && snap.player.depthMeters > 68) {
+      engine.setTargetDepth(42);
+    }
+    const res = engine.fireNuclearMissile(explicitTargetId);
+    if (res.projectile) {
+      setNukeMenuOpen(false);
+      // Automatically engage SLBM / Orbital MIRV Nuke-Cam so the player watches boost, re-entry & mushroom cloud!
+      switchView('weapon');
+    }
+  };
+
   const handleExtractPatrol = () => {
     const engine = engineRef.current;
     if (engine && !rewardsRecordedRef.current) {
@@ -371,6 +411,20 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     ) ?? [];
   const isSpace = snapshot?.domain === 'space';
   const belowLayer = snapshot && p ? p.depthMeters > snapshot.thermoclineDepthMeters : false;
+  const activeNuclearProj =
+    snapshot?.projectiles.find((pr) => pr.weaponType === 'trident_nuke' && !pr.exploded) ?? null;
+  const selectedLandObj =
+    snapshot?.selectedLandTargetId === '__FLEET__'
+      ? null
+      : snapshot?.landTargets.find((lt) => lt.id === snapshot.selectedLandTargetId) ??
+        snapshot?.landTargets[0] ??
+        null;
+  const nukeTargetName =
+    snapshot?.selectedLandTargetId === '__FLEET__'
+      ? selectedTarget?.classified
+        ? `FLEET: ${selectedTarget.name}`
+        : 'LOCKED FLEET CONTACT'
+      : selectedLandObj?.name ?? (isSpace ? 'Moon / Earth Colony' : 'Mainland Target');
 
   return (
     <div
@@ -379,13 +433,30 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
       {/* 3D Three.js WebGL Viewport */}
       <div ref={canvasHostRef} className="sr-canvas-host" />
 
+      {/* Thermonuclear White-Gold Flash Overlay */}
+      {nukeFlashAlpha > 0 && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 45,
+            pointerEvents: 'none',
+            background:
+              'radial-gradient(circle, rgba(255,253,240,0.98) 0%, rgba(254,215,170,0.72) 55%, rgba(234,88,12,0.35) 100%)',
+            opacity: nukeFlashAlpha,
+            transition: 'opacity 90ms linear',
+          }}
+        />
+      )}
+
       {snapshot && p && (
         <>
-          {/* Floating 3D Target Diamond Reticles (Tap any ship on the ocean to Lock!) */}
+          {/* Floating 3D Target Diamond Reticles (Tap any ship or Mainland/Moon/Earth icon to Lock!) */}
           {(viewMode === 'orbit' || viewMode === 'periscope') && (
             <FloatingTargetMarkers
               markers={projectedMarkers}
               onSelectTarget={(id) => engineRef.current?.selectTarget(id)}
+              onSelectLandTarget={(id) => engineRef.current?.selectLandTarget(id)}
             />
           )}
 
@@ -394,6 +465,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
             <TacticalSonarMap
               snapshot={snapshot}
               onSelectTarget={(id) => engineRef.current?.selectTarget(id)}
+              onSelectLandTarget={(id) => engineRef.current?.selectLandTarget(id)}
               onSetCourseHeading={(hdg) => engineRef.current?.setTargetHeading(hdg)}
             />
           )}
@@ -605,6 +677,23 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   )}
                 </div>
 
+                {activeNuclearProj && (
+                  <div
+                    className="sr-hud-panel sr-mono sr-alert-blink"
+                    style={{
+                      padding: '5px 14px',
+                      background: 'rgba(124, 45, 18, 0.92)',
+                      borderColor: '#f97316',
+                      color: '#fef08a',
+                      fontSize: 11,
+                      fontWeight: 700,
+                    }}
+                  >
+                    ☢ WARHEAD INBOUND → {activeNuclearProj.targetLabel?.toUpperCase()} (
+                    {Math.round(activeNuclearProj.velocity.x * 100)}%)
+                  </div>
+                )}
+
                 {incomingTorpedoes.length > 0 && (
                   <div
                     className="sr-hud-panel sr-mono sr-alert-blink"
@@ -737,13 +826,13 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                 >
                   SONAR MAP
                 </button>
-                {snapshot.followedProjectileId && (
+                {(snapshot.followedProjectileId || nukeWitnessActive) && (
                   <button
                     type="button"
                     className={`sr-tactical-btn ${viewMode === 'weapon' ? 'active' : ''}`}
                     onClick={() => switchView('weapon')}
                   >
-                    WEAPON CAM
+                    {nukeWitnessActive ? '☢ BLAST CAM' : 'WEAPON CAM'}
                   </button>
                 )}
               </div>
@@ -850,6 +939,122 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   >
                     {isSpace ? 'NOVA-9' : 'VLS TOMAHAWK'} (
                     {snapshot.sandbox.infiniteAmmo ? '∞' : p.tomahawkReserve})
+                  </button>
+                </div>
+
+                {/* Strategic Nuclear SLBM / Orbital Planet-Cracker Strike Row + Target Picker */}
+                <div
+                  style={{
+                    position: 'relative',
+                    width: '100%',
+                    display: 'flex',
+                    gap: 5,
+                    alignItems: 'center',
+                  }}
+                >
+                  {nukeMenuOpen && (
+                    <div
+                      className="sr-hud-panel"
+                      style={{
+                        position: 'absolute',
+                        bottom: 'calc(100% + 6px)',
+                        right: 0,
+                        minWidth: 295,
+                        padding: 8,
+                        zIndex: 40,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                        border: '1px solid #f97316',
+                        background: 'rgba(12, 10, 20, 0.96)',
+                      }}
+                    >
+                      <div
+                        className="sr-mono"
+                        style={{ fontSize: 9.5, color: '#fdba74', fontWeight: 700, marginBottom: 2 }}
+                      >
+                        ☢ SELECT STRATEGIC NUCLEAR TARGET:
+                      </div>
+                      {snapshot.landTargets.map((lt) => {
+                        const sel = snapshot.selectedLandTargetId === lt.id;
+                        return (
+                          <button
+                            key={lt.id}
+                            type="button"
+                            className={`sr-tactical-btn ${sel ? 'fire' : ''}`}
+                            style={{
+                              justifyContent: 'space-between',
+                              display: 'flex',
+                              width: '100%',
+                              fontSize: 10,
+                              padding: '5px 8px',
+                            }}
+                            onClick={() => {
+                              engineRef.current?.selectLandTarget(lt.id);
+                              setNukeMenuOpen(false);
+                            }}
+                          >
+                            <span>
+                              ☢ {lt.name} {lt.destroyed ? '[CRATERED]' : ''}
+                            </span>
+                            <span style={{ color: '#fde047', marginLeft: 6 }}>{lt.kind === 'planet_capital' ? 'PLANET' : lt.kind === 'moon_colony' ? 'MOON' : 'MAINLAND'}</span>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        className={`sr-tactical-btn ${snapshot.selectedLandTargetId === '__FLEET__' ? 'fire' : ''}`}
+                        style={{ width: '100%', fontSize: 10, padding: '5px 8px', textAlign: 'left' }}
+                        onClick={() => {
+                          engineRef.current?.selectLandTarget('__FLEET__');
+                          setNukeMenuOpen(false);
+                        }}
+                      >
+                        ⚓ LOCKED FLEET / WARSHIP FORMATION
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="sr-tactical-btn"
+                    title="Choose Mainland City, Moon Colony, Earth, or Fleet target"
+                    style={{
+                      flex: 1,
+                      fontSize: 9.5,
+                      padding: '6px 8px',
+                      borderColor: 'rgba(249, 115, 22, 0.6)',
+                      color: '#fed7aa',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                    onClick={() => setNukeMenuOpen((prev) => !prev)}
+                  >
+                    🎯 {nukeTargetName} ▾
+                  </button>
+
+                  <button
+                    type="button"
+                    className="sr-tactical-btn danger"
+                    style={{
+                      padding: '6px 11px',
+                      fontSize: 10.5,
+                      fontWeight: 800,
+                      background:
+                        'linear-gradient(135deg, rgba(185, 28, 28, 0.92), rgba(217, 119, 6, 0.92))',
+                      borderColor: '#facc15',
+                      color: '#fefce8',
+                      whiteSpace: 'nowrap',
+                    }}
+                    disabled={
+                      p.nuclearCooldownSec > 0 ||
+                      (!snapshot.sandbox.infiniteAmmo && p.nuclearReserve <= 0)
+                    }
+                    onClick={() => handleLaunchNuke()}
+                  >
+                    ☢ {isSpace ? 'ORBITAL NUKE' : 'SLBM NUKE'} (
+                    {snapshot.sandbox.infiniteAmmo ? '∞' : p.nuclearReserve})
                   </button>
                 </div>
 

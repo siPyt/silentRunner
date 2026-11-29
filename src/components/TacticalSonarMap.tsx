@@ -5,12 +5,14 @@ import type { WorldSnapshot } from '@/types/game';
 interface TacticalSonarMapProps {
   snapshot: WorldSnapshot;
   onSelectTarget: (vesselId: string) => void;
+  onSelectLandTarget?: (landTargetId: string) => void;
   onSetCourseHeading: (headingDeg: number) => void;
 }
 
 export const TacticalSonarMap: React.FC<TacticalSonarMapProps> = ({
   snapshot,
   onSelectTarget,
+  onSelectLandTarget,
   onSetCourseHeading,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -105,6 +107,54 @@ export const TacticalSonarMap: React.FC<TacticalSonarMapProps> = ({
       sx: cx + (wx - p.position.x) * metersToPx,
       sy: cy + (wz - p.position.z) * metersToPx,
     });
+
+    // Northern Mainland Coastline Contour (Naval Mode)
+    if (snapshot.domain !== 'space') {
+      const coastStart = worldToScreen(-4600, -3720);
+      const coastEnd = worldToScreen(4600, -3720);
+      if (coastStart.sy > 0 && coastStart.sy < height) {
+        ctx.fillStyle = 'rgba(22, 101, 52, 0.22)';
+        ctx.strokeStyle = 'rgba(74, 222, 128, 0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(coastStart.sx, 0);
+        for (let wx = -4600; wx <= 4600; wx += 240) {
+          const waveZ = -3720 + Math.sin(wx * 0.0018) * 140 + Math.cos(wx * 0.0042 + 1.1) * 75;
+          const pt = worldToScreen(wx, waveZ);
+          ctx.lineTo(pt.sx, pt.sy);
+        }
+        ctx.lineTo(coastEnd.sx, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // Strategic Mainland / Moon / Earth Nuclear Strike Targets
+    ctx.textAlign = 'left';
+    for (const lt of snapshot.landTargets) {
+      const { sx, sy } = worldToScreen(lt.position.x, lt.position.z);
+      if (Math.hypot(sx - cx, sy - cy) > radius + 28) continue;
+      const isSel = snapshot.selectedLandTargetId === lt.id;
+      const col = lt.destroyed ? '#64748b' : isSel ? '#fde047' : '#f97316';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = isSel ? 2.2 : 1.5;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+      ctx.moveTo(sx - 12, sy);
+      ctx.lineTo(sx + 12, sy);
+      ctx.moveTo(sx, sy - 12);
+      ctx.lineTo(sx, sy + 12);
+      ctx.stroke();
+
+      ctx.fillStyle = col;
+      ctx.font = 'bold 10px monospace';
+      ctx.fillText(
+        `☢ ${lt.name}${lt.destroyed ? ' [CRATERED]' : ''}`,
+        sx + 13,
+        sy + 3,
+      );
+    }
 
     // Own-Ship Submarine Vector & Desired Course Line
     const courseRad = (p.targetHeadingDeg * Math.PI) / 180;
@@ -233,6 +283,16 @@ export const TacticalSonarMap: React.FC<TacticalSonarMapProps> = ({
     const metersToPx = radius / maxRangeMeters;
 
     const p = snapshot.player;
+    // Check if player tapped near a Strategic Mainland / Moon / Earth target
+    for (const lt of snapshot.landTargets) {
+      const sx = cx + (lt.position.x - p.position.x) * metersToPx;
+      const sy = cy + (lt.position.z - p.position.z) * metersToPx;
+      if (Math.hypot(clickX - sx, clickY - sy) <= 26) {
+        onSelectLandTarget?.(lt.id);
+        return;
+      }
+    }
+
     // Check if player tapped near a detected vessel
     for (const v of snapshot.vessels) {
       if (v.destroyed || !v.detected) continue;

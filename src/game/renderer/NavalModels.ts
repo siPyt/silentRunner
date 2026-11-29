@@ -1136,6 +1136,68 @@ export function buildProjectileMesh(weaponType: WeaponType): THREE.Group {
     shroud.rotateX(Math.PI / 2);
     shroud.position.z = -2.0;
     group.add(body, warheadBand, shroud);
+  } else if (weaponType === 'trident_nuke') {
+    // Heavy Multi-Stage UGM-133 Trident II D5 Thermonuclear Ballistic Missile
+    const stage1 = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 0.98, 8.8, 20),
+      new THREE.MeshPhysicalMaterial({
+        color: '#f8fafc',
+        roughness: 0.24,
+        metalness: 0.45,
+        clearcoat: 0.75,
+      }),
+    );
+    stage1.rotateX(Math.PI / 2);
+
+    const interstage = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.96, 0.96, 1.35, 20),
+      new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.35, metalness: 0.7 }),
+    );
+    interstage.rotateX(Math.PI / 2);
+    interstage.position.z = 2.2;
+
+    const nukeHazardBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.97, 0.97, 0.75, 20),
+      new THREE.MeshStandardMaterial({
+        color: '#facc15',
+        emissive: '#ea580c',
+        emissiveIntensity: 0.45,
+      }),
+    );
+    nukeHazardBand.rotateX(Math.PI / 2);
+    nukeHazardBand.position.z = 3.3;
+
+    const noseShroud = new THREE.Mesh(
+      new THREE.ConeGeometry(0.95, 3.8, 20),
+      new THREE.MeshPhysicalMaterial({
+        color: '#1e293b',
+        roughness: 0.22,
+        metalness: 0.65,
+      }),
+    );
+    noseShroud.rotateX(Math.PI / 2);
+    noseShroud.position.z = 6.3;
+
+    // Blazing HDR solid-rocket booster plume
+    const innerCore = new THREE.Mesh(
+      new THREE.ConeGeometry(0.88, 6.2, 16),
+      new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+    );
+    innerCore.rotateX(-Math.PI / 2);
+    innerCore.position.z = -7.4;
+
+    const outerPlume = new THREE.Mesh(
+      new THREE.ConeGeometry(1.55, 10.5, 16),
+      new THREE.MeshBasicMaterial({
+        color: '#fb923c',
+        transparent: true,
+        opacity: 0.78,
+      }),
+    );
+    outerPlume.rotateX(-Math.PI / 2);
+    outerPlume.position.z = -9.5;
+
+    group.add(stage1, interstage, nukeHazardBand, noseShroud, innerCore, outerPlume);
   } else {
     const body = new THREE.Mesh(
       new THREE.CapsuleGeometry(0.3, 4.2, 10, 18),

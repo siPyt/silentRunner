@@ -432,6 +432,50 @@ export function buildSpaceVesselMesh(blueprintId: VesselBlueprintId): VesselRig 
 
 export function buildSpaceProjectileMesh(weaponType: WeaponType): THREE.Group {
   const group = new THREE.Group();
+  if (weaponType === 'trident_nuke') {
+    // Orbital Planet-Cracker W88-X Antimatter-Boosted MIRV Ballistic Bus
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.05, 1.15, 9.5, 18),
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        metalness: 0.85,
+        roughness: 0.22,
+      }),
+    );
+    body.rotateX(Math.PI / 2);
+
+    const warheadBus = new THREE.Mesh(
+      new THREE.ConeGeometry(1.08, 4.2, 18),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+    );
+    warheadBus.rotateX(Math.PI / 2);
+    warheadBus.position.z = 6.8;
+
+    const plasmaHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(2.6, 16, 14),
+      new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.55,
+      }),
+    );
+    plasmaHalo.position.z = 5.5;
+
+    const fusionTail = new THREE.Mesh(
+      new THREE.ConeGeometry(1.65, 13.0, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.85,
+      }),
+    );
+    fusionTail.rotateX(-Math.PI / 2);
+    fusionTail.position.z = -11.0;
+
+    group.add(body, warheadBus, plasmaHalo, fusionTail);
+    return group;
+  }
+
   const color = weaponType === 'mk48_torpedo' ? 0x00e5ff : 0xf97316;
   const core = new THREE.Mesh(
     new THREE.SphereGeometry(0.95, 14, 12),

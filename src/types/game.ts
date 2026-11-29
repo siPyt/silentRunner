@@ -38,7 +38,11 @@ export type VesselBlueprintId =
   | 'akula_ssn'
   | 'borei_ssbn';
 
-export type WeaponType = 'mk48_torpedo' | 'ugm84_harpoon' | 'tomahawk_strike';
+export type WeaponType =
+  | 'mk48_torpedo'
+  | 'ugm84_harpoon'
+  | 'tomahawk_strike'
+  | 'trident_nuke';
 
 export type DefconLevel = 5 | 4 | 3 | 2 | 1;
 
@@ -106,9 +110,11 @@ export interface PlayerSubmarineState {
   torpedoReserve: number;
   harpoonReserve: number;
   tomahawkReserve: number;
+  nuclearReserve: number;
   decoyReserve: number;
   tubes: TorpedoTubeState[];
   vlsCooldownSec: number;
+  nuclearCooldownSec: number;
   decoyCooldownSec: number;
   activePingCooldownSec: number;
   lastActivePingTime: number;
@@ -174,6 +180,9 @@ export interface ActiveProjectile {
   weaponType: WeaponType;
   ownerId: 'player' | string;
   targetId: string | null;
+  targetPosition?: Vec3;
+  targetLabel?: string;
+  launchOrigin?: Vec3;
   position: Vec3;
   velocity: Vec3;
   headingDeg: number;
@@ -184,7 +193,14 @@ export interface ActiveProjectile {
   targetDepthMeters: number;
   wireIntact: boolean;
   seekerActive: boolean;
-  phase: 'underwater_launch' | 'broach_climb' | 'sea_skim' | 'terminal_dive' | 'torpedo_run';
+  phase:
+    | 'underwater_launch'
+    | 'broach_climb'
+    | 'sea_skim'
+    | 'terminal_dive'
+    | 'torpedo_run'
+    | 'ballistic_boost'
+    | 'mirv_reentry';
   fuelRemainingSec: number;
   armingDelaySec: number;
   damage: number;
@@ -207,6 +223,8 @@ export interface CombatEvent {
     | 'torpedo_launch'
     | 'missile_launch'
     | 'missile_broach'
+    | 'nuclear_launch'
+    | 'nuclear_detonation'
     | 'explosion_hit'
     | 'vessel_sunk'
     | 'active_ping'
@@ -218,6 +236,24 @@ export interface CombatEvent {
   magnitude?: number;
   message: string;
   severity: 'info' | 'warning' | 'critical' | 'success';
+}
+
+export type LandTargetKind = 'coastal_city' | 'military_base' | 'moon_colony' | 'planet_capital';
+
+export interface StrategicLandTargetDefinition {
+  readonly id: string;
+  readonly name: string;
+  readonly categoryLabel: string;
+  readonly kind: LandTargetKind;
+  readonly position: Vec3;
+  readonly surfaceNormal?: Vec3;
+  readonly bountyCredits: number;
+  readonly strategicTonnage: number;
+}
+
+export interface LandStrikeTarget extends StrategicLandTargetDefinition {
+  destroyed: boolean;
+  hitCount: number;
 }
 
 export interface PlanetVisualConfig {
@@ -248,6 +284,7 @@ export interface TheaterSector {
   readonly description: string;
   readonly orbitAuLabel?: string;
   readonly planetVisual?: PlanetVisualConfig;
+  readonly strategicTargets?: StrategicLandTargetDefinition[];
 }
 
 export interface MissionObjective {
@@ -304,9 +341,11 @@ export interface WorldSnapshot {
   heatScore: number; // 0..100 escalates DEFCON
   player: PlayerSubmarineState;
   vessels: WorldVessel[];
+  landTargets: LandStrikeTarget[];
   projectiles: ActiveProjectile[];
   decoys: AcousticDecoy[];
   selectedTargetId: string | null;
+  selectedLandTargetId: string | null;
   followedProjectileId: string | null;
   objectives: MissionObjective[];
   missionStatus: 'active' | 'victory' | 'failed';

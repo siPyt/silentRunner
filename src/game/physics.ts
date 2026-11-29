@@ -175,6 +175,7 @@ export function stepPlayerSubmarinePhysics(
 
   // 7. Cooldowns & Torpedo Tube Reloads
   sub.vlsCooldownSec = Math.max(0, sub.vlsCooldownSec - dt);
+  sub.nuclearCooldownSec = Math.max(0, (sub.nuclearCooldownSec ?? 0) - dt);
   sub.decoyCooldownSec = Math.max(0, sub.decoyCooldownSec - dt);
   sub.activePingCooldownSec = Math.max(0, sub.activePingCooldownSec - dt);
 

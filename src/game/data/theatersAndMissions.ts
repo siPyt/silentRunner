@@ -12,6 +12,35 @@ export const THEATER_SECTORS: TheaterSector[] = [
     shippingDensity: 'heavy',
     description:
       'High-volume transatlantic container corridors intersecting deep-water Russian submarine transit routes.',
+    strategicTargets: [
+      {
+        id: 'giuk_naval_hq',
+        name: 'Severomorsk Fleet HQ',
+        categoryLabel: 'MAINLAND NAVAL CITADEL',
+        kind: 'coastal_city',
+        position: { x: 110, y: 30, z: -3960 },
+        bountyCredits: 3200,
+        strategicTonnage: 250000,
+      },
+      {
+        id: 'giuk_icbm_base',
+        name: 'Kola Peninsula ICBM Silos',
+        categoryLabel: 'STRATEGIC MISSILE BASE',
+        kind: 'military_base',
+        position: { x: 1640, y: 34, z: -3820 },
+        bountyCredits: 3800,
+        strategicTonnage: 300000,
+      },
+      {
+        id: 'giuk_radar_port',
+        name: 'Murmansk Industrial Port',
+        categoryLabel: 'MAINLAND PORT CITY',
+        kind: 'coastal_city',
+        position: { x: -1580, y: 26, z: -3780 },
+        bountyCredits: 2900,
+        strategicTonnage: 220000,
+      },
+    ],
   },
   {
     id: 'taiwan_strait',
@@ -24,6 +53,35 @@ export const THEATER_SECTORS: TheaterSector[] = [
     shippingDensity: 'warzone',
     description:
       'Ultra-busy ULCS container and LNG shipping lanes patrolled by modern guided-missile destroyers and carrier task groups.',
+    strategicTargets: [
+      {
+        id: 'pac_sub_pen',
+        name: 'Yulin Underground Sub Base',
+        categoryLabel: 'MAINLAND SUBMARINE PEN',
+        kind: 'military_base',
+        position: { x: 110, y: 30, z: -3960 },
+        bountyCredits: 3600,
+        strategicTonnage: 280000,
+      },
+      {
+        id: 'pac_coastal_hub',
+        name: 'Zhanjiang Fleet Shipyard',
+        categoryLabel: 'MAINLAND PORT METROPOLIS',
+        kind: 'coastal_city',
+        position: { x: -1580, y: 26, z: -3780 },
+        bountyCredits: 3200,
+        strategicTonnage: 260000,
+      },
+      {
+        id: 'pac_df_battery',
+        name: 'Coastal ASBM Missile Fortress',
+        categoryLabel: 'STRATEGIC LAUNCH COMPLEX',
+        kind: 'military_base',
+        position: { x: 1640, y: 34, z: -3820 },
+        bountyCredits: 3500,
+        strategicTonnage: 270000,
+      },
+    ],
   },
   {
     id: 'hormuz_gulf',
@@ -36,6 +94,35 @@ export const THEATER_SECTORS: TheaterSector[] = [
     shippingDensity: 'heavy',
     description:
       'Shallow warm waters packed with VLCC crude supertankers, LNG carriers, luxury mega-yachts, and fast ASW frigates.',
+    strategicTargets: [
+      {
+        id: 'gulf_naval_terminal',
+        name: 'Bandar Strategic Naval Port',
+        categoryLabel: 'MAINLAND REFINERY & PORT',
+        kind: 'coastal_city',
+        position: { x: 110, y: 30, z: -3960 },
+        bountyCredits: 3100,
+        strategicTonnage: 250000,
+      },
+      {
+        id: 'gulf_bunker',
+        name: 'Zagros Coastal Command Bunker',
+        categoryLabel: 'HARDENED MISSILE BASE',
+        kind: 'military_base',
+        position: { x: 1640, y: 34, z: -3820 },
+        bountyCredits: 3400,
+        strategicTonnage: 260000,
+      },
+      {
+        id: 'gulf_oil_megaport',
+        name: 'Jask Petrochemical Terminal',
+        categoryLabel: 'MAINLAND ENERGY CITY',
+        kind: 'coastal_city',
+        position: { x: -1580, y: 26, z: -3780 },
+        bountyCredits: 2950,
+        strategicTonnage: 230000,
+      },
+    ],
   },
   {
     id: 'barents_arctic',
@@ -48,6 +135,35 @@ export const THEATER_SECTORS: TheaterSector[] = [
     shippingDensity: 'warzone',
     description:
       'Heavy Arctic swells concealing Borei ballistic missile boomers, Akula hunter-killers, and nuclear battlecruisers.',
+    strategicTargets: [
+      {
+        id: 'arc_warhead_citadel',
+        name: 'Novaya Zemlya Nuclear Citadel',
+        categoryLabel: 'STRATEGIC WARHEAD VAULT',
+        kind: 'military_base',
+        position: { x: 110, y: 30, z: -3960 },
+        bountyCredits: 4000,
+        strategicTonnage: 320000,
+      },
+      {
+        id: 'arc_gadzhiyevo',
+        name: 'Gadzhiyevo SSBN Bastion Port',
+        categoryLabel: 'MAINLAND BOOMER BASE',
+        kind: 'coastal_city',
+        position: { x: -1580, y: 26, z: -3780 },
+        bountyCredits: 3700,
+        strategicTonnage: 290000,
+      },
+      {
+        id: 'arc_oth_array',
+        name: 'Vorkuta OTH Radar & Airbase',
+        categoryLabel: 'STRATEGIC AIR & RADAR',
+        kind: 'military_base',
+        position: { x: 1640, y: 34, z: -3820 },
+        bountyCredits: 3400,
+        strategicTonnage: 260000,
+      },
+    ],
   },
   {
     id: 'mediterranean',
@@ -60,6 +176,35 @@ export const THEATER_SECTORS: TheaterSector[] = [
     shippingDensity: 'moderate',
     description:
       'Deep nocturnal waters with steady commercial cargo lines, oligarch yachts, and naval surface action groups.',
+    strategicTargets: [
+      {
+        id: 'med_tartus_hq',
+        name: 'Coastal Fleet Logistics Port',
+        categoryLabel: 'MAINLAND NAVAL PORT',
+        kind: 'coastal_city',
+        position: { x: 110, y: 30, z: -3960 },
+        bountyCredits: 3000,
+        strategicTonnage: 240000,
+      },
+      {
+        id: 'med_sam_citadel',
+        name: 'Latakia S-500 Air Defense Base',
+        categoryLabel: 'STRATEGIC SAM CITADEL',
+        kind: 'military_base',
+        position: { x: 1640, y: 34, z: -3820 },
+        bountyCredits: 3300,
+        strategicTonnage: 255000,
+      },
+      {
+        id: 'med_refinery_city',
+        name: 'Baniyas Coastal Refinery City',
+        categoryLabel: 'MAINLAND INDUSTRIAL HUB',
+        kind: 'coastal_city',
+        position: { x: -1580, y: 26, z: -3780 },
+        bountyCredits: 2850,
+        strategicTonnage: 215000,
+      },
+    ],
   },
 ];
 

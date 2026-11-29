@@ -585,6 +585,29 @@ export const CornerMiniSonar: React.FC<CornerMiniSonarProps> = ({ snapshot, onEx
             );
           })}
 
+        {/* Strategic Mainland / Moon / Earth Strike Targets */}
+        {snapshot.landTargets.map((lt) => {
+          const dx = (lt.position.x - p.position.x) * scale;
+          const dy = (lt.position.z - p.position.z) * scale;
+          const dist = Math.hypot(dx, dy);
+          const clampFactor = dist > rPx - 4 ? (rPx - 4) / dist : 1;
+          const sx = 52 + dx * clampFactor;
+          const sy = 52 + dy * clampFactor;
+          const isSel = lt.id === snapshot.selectedLandTargetId;
+          return (
+            <rect
+              key={lt.id}
+              x={sx - 3}
+              y={sy - 3}
+              width="6"
+              height="6"
+              fill={lt.destroyed ? '#64748b' : '#f97316'}
+              stroke={isSel ? '#fef08a' : 'none'}
+              strokeWidth="1.2"
+            />
+          );
+        })}
+
         {/* Active Torpedoes & Missiles */}
         {snapshot.projectiles.map((pr) => {
           const dx = (pr.position.x - p.position.x) * scale;
@@ -595,8 +618,14 @@ export const CornerMiniSonar: React.FC<CornerMiniSonarProps> = ({ snapshot, onEx
               key={pr.id}
               cx={52 + dx}
               cy={52 + dy}
-              r="2.2"
-              fill={pr.ownerId === 'player' ? '#4ade80' : '#ef4444'}
+              r={pr.weaponType === 'trident_nuke' ? '3.4' : '2.2'}
+              fill={
+                pr.ownerId !== 'player'
+                  ? '#ef4444'
+                  : pr.weaponType === 'trident_nuke'
+                    ? '#fde047'
+                    : '#4ade80'
+              }
             />
           );
         })}
@@ -614,22 +643,30 @@ export const CornerMiniSonar: React.FC<CornerMiniSonarProps> = ({ snapshot, onEx
 interface FloatingTargetOverlayProps {
   markers: ProjectedVesselMarker[];
   onSelectTarget: (id: string) => void;
+  onSelectLandTarget?: (id: string) => void;
 }
 
 export const FloatingTargetMarkers: React.FC<FloatingTargetOverlayProps> = ({
   markers,
   onSelectTarget,
+  onSelectLandTarget,
 }) => {
   return (
     <div style={{ position: 'absolute', inset: 0, zIndex: 6, pointerEvents: 'none' }}>
       {markers.map((m) => {
-        const color = m.isSelected
-          ? '#00e5ff'
-          : m.isMissionTarget
-            ? '#facc15'
-            : m.category === 'civilian'
-              ? '#fbbf24'
-              : '#fb7185';
+        const color = m.isLandTarget
+          ? m.destroyed
+            ? '#64748b'
+            : m.isSelected
+              ? '#fde047'
+              : '#f97316'
+          : m.isSelected
+            ? '#00e5ff'
+            : m.isMissionTarget
+              ? '#facc15'
+              : m.category === 'civilian'
+                ? '#fbbf24'
+                : '#fb7185';
 
         return (
           <div
@@ -637,7 +674,11 @@ export const FloatingTargetMarkers: React.FC<FloatingTargetOverlayProps> = ({
             className="sr-pointer-auto"
             onClick={(e) => {
               e.stopPropagation();
-              onSelectTarget(m.id);
+              if (m.isLandTarget) {
+                onSelectLandTarget?.(m.id);
+              } else {
+                onSelectTarget(m.id);
+              }
             }}
             style={{
               position: 'absolute',
@@ -651,15 +692,20 @@ export const FloatingTargetMarkers: React.FC<FloatingTargetOverlayProps> = ({
               opacity: m.onScreen ? 0.96 : 0.72,
             }}
           >
-            {/* Tactical Diamond / Bracket */}
+            {/* Tactical Diamond / Nuclear Reticle */}
             <div
               style={{
                 width: m.isSelected ? 26 : 18,
                 height: m.isSelected ? 26 : 18,
                 border: `2px solid ${color}`,
-                transform: 'rotate(45deg)',
+                borderRadius: m.isLandTarget ? '50%' : 0,
+                transform: m.isLandTarget ? 'none' : 'rotate(45deg)',
                 boxShadow: m.isSelected ? `0 0 12px ${color}` : '0 0 6px rgba(0,0,0,0.8)',
-                background: m.isSelected ? 'rgba(0, 229, 255, 0.14)' : 'transparent',
+                background: m.isSelected
+                  ? m.isLandTarget
+                    ? 'rgba(249, 115, 22, 0.25)'
+                    : 'rgba(0, 229, 255, 0.14)'
+                  : 'transparent',
               }}
             />
             <div

@@ -29,14 +29,18 @@ describe('Full UI & 3D Model Verification — Naval Ocean & Solar System Cloakin
       expect(buildSpaceVesselMesh(bp.id).root.children.length).toBeGreaterThan(1);
     }
     expect(buildProjectileMesh('mk48_torpedo').children.length).toBeGreaterThan(1);
+    expect(buildProjectileMesh('trident_nuke').children.length).toBeGreaterThan(3);
     expect(buildSpaceProjectileMesh('mk48_torpedo').children.length).toBeGreaterThan(1);
     expect(buildSpaceProjectileMesh('tomahawk_strike').children.length).toBeGreaterThan(1);
+    expect(buildSpaceProjectileMesh('trident_nuke').children.length).toBeGreaterThan(2);
 
     const testScene = new THREE.Scene();
     const cam = new THREE.PerspectiveCamera(50, 1.5, 0.5, 5000);
     cam.position.set(0, 20, 60);
     const fx = new EffectsManager(testScene);
     fx.spawnExplosion({ x: 0, y: 0, z: -40 }, 1.2);
+    fx.spawnNuclearDetonation({ x: 110, y: 30, z: -3960 }, false);
+    fx.spawnNuclearDetonation({ x: -1148, y: 322, z: -3911 }, true);
     fx.spawnSmokeColumn({ x: 5, y: 2, z: -40 });
     fx.spawnWakeFoam(0, 0, -20, 8);
     fx.spawnMissileBroachSplash({ x: 2, y: 0, z: -30 });
@@ -67,6 +71,7 @@ describe('Full UI & 3D Model Verification — Naval Ocean & Solar System Cloakin
     fireEvent.click(screen.getByText('FLANK'));
     fireEvent.click(screen.getByText('4x'));
     fireEvent.click(screen.getByText(/VLS HARPOON/i));
+    fireEvent.click(screen.getByText(/SLBM NUKE/i));
     fireEvent.click(screen.getByText('CRASH DIVE'));
 
     fireEvent.click(screen.getByText('PERISCOPE'));
@@ -102,9 +107,10 @@ describe('Full UI & 3D Model Verification — Naval Ocean & Solar System Cloakin
     expect(quantumBtn).toBeTruthy();
     expect(screen.getByText(/CLOAKED/i)).toBeTruthy();
 
-    // Fire Quantum Torpedo & Nova-9 Antimatter Missile & Toggle Cloak
+    // Fire Quantum Torpedo, Nova-9 Antimatter Missile, Orbital Nuke & Toggle Cloak
     fireEvent.click(quantumBtn);
     fireEvent.click(screen.getByText(/NOVA-9/i));
+    fireEvent.click(screen.getByText(/ORBITAL NUKE/i));
     fireEvent.click(screen.getByText('CLOAK DIVE'));
 
     fireEvent.click(screen.getByText('OPTICS'));

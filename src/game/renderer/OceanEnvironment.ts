@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Water } from 'three/examples/jsm/objects/Water.js';
-import type { TimeOfDay } from '@/types/game';
+import type { TimeOfDay, Vec3 } from '@/types/game';
 
 interface NavalSkyPreset {
   elevationDeg: number;
@@ -159,6 +159,8 @@ export class OceanEnvironment {
   private thermoclineMesh: THREE.Mesh;
   private seaFloorMesh: THREE.Mesh;
   private floorMaterial: THREE.ShaderMaterial;
+  private mainlandGroup = new THREE.Group();
+  private cityClusters: Array<{ center: THREE.Vector3; group: THREE.Group; nuked: boolean }> = [];
   private marineSnow: THREE.Points;
   private godRaysGroup: THREE.Group;
   public readonly sunLight: THREE.DirectionalLight;
@@ -411,8 +413,186 @@ export class OceanEnvironment {
     );
     this.group.add(this.marineSnow);
 
+    // 9. 3D Mainland Mountainous Coastline, Naval Bases & Illuminated Coastal Cities
+    this.buildMainlandCoastline();
+    this.group.add(this.mainlandGroup);
+
     scene.add(this.group);
     this.setTimeOfDay('day');
+  }
+
+  private buildMainlandCoastline(): void {
+    const landW = 9200;
+    const landD = 2200;
+    const landGeo = new THREE.PlaneGeometry(landW, landD, 110, 36);
+    landGeo.rotateX(-Math.PI / 2);
+
+    const pos = landGeo.attributes.position!;
+    const colors = new Float32Array(pos.count * 3);
+    const col = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const lz = pos.getZ(i); // -1100 (inland north) .. +1100 (shoreline south)
+      // Organic bays & headlands along X
+      const bayWave =
+        Math.sin(lx * 0.0018) * 140 + Math.cos(lx * 0.0042 + 1.1) * 75;
+      const effectiveInland = THREE.MathUtils.clamp(
+        (1020 + bayWave - lz) / 2120,
+        -0.12,
+        1,
+      );
+
+      let h = -28;
+      if (effectiveInland > 0) {
+        const shelf = Math.min(1, effectiveInland * 5.2) * 28;
+        const ridge =
+          Math.pow(Math.max(0, effectiveInland - 0.14), 1.45) *
+          (295 +
+            115 * Math.sin(lx * 0.0024 + 0.5) * Math.cos(lz * 0.0031) +
+            65 * Math.cos(lx * 0.0061 - lz * 0.004));
+        h = shelf + ridge;
+      } else {
+        h = effectiveInland * 220;
+      }
+
+      pos.setY(i, h);
+
+      if (h < 2) {
+        col.setHex(0x948c75); // wet coastal sand/shingle
+      } else if (h < 58) {
+        col.setHex(0x27402e); // coastal pine/emerald lowland
+      } else if (h < 195) {
+        col.setHex(0x3f4954); // granite mountain cliffs
+      } else {
+        col.setHex(0xdbeafe); // snow-dusted coastal peaks
+      }
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
+    }
+
+    landGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    landGeo.computeVertexNormals();
+
+    const landMesh = new THREE.Mesh(
+      landGeo,
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.88,
+        metalness: 0.06,
+      }),
+    );
+    // Position so southern shoreline sits right at z ≈ -3720m!
+    landMesh.position.set(0, 0, -4740);
+    landMesh.receiveShadow = true;
+    this.mainlandGroup.add(landMesh);
+
+    // Build 3 Illuminated Mainland City / Military Silo Clusters matching Theater Strike Targets!
+    const sites: Array<{ x: number; y: number; z: number; military: boolean }> = [
+      { x: -1580, y: 20, z: -3780, military: false },
+      { x: 110, y: 22, z: -3960, military: true },
+      { x: 1640, y: 24, z: -3820, military: true },
+    ];
+
+    for (const s of sites) {
+      const cityGroup = new THREE.Group();
+      cityGroup.position.set(s.x, s.y, s.z);
+
+      const bldgMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        emissive: s.military ? 0xfbbf24 : 0xffe4b5,
+        emissiveIntensity: 0.65,
+        roughness: 0.45,
+        metalness: 0.5,
+      });
+
+      // Skyline towers & port cranes
+      for (let b = 0; b < 18; b++) {
+        const bw = 18 + (b % 4) * 9;
+        const bd = 18 + ((b + 2) % 3) * 10;
+        const bh = 28 + ((b * 19) % 88);
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), bldgMat.clone());
+        const ox = ((b % 6) - 2.5) * 48 + Math.sin(b * 2.1) * 12;
+        const oz = (Math.floor(b / 6) - 1) * 52;
+        tower.position.set(ox, bh * 0.5, oz);
+        tower.castShadow = true;
+        tower.receiveShadow = true;
+        cityGroup.add(tower);
+      }
+
+      // Strategic White Radome / ICBM Silo Apron & Crimson Warning Beacon
+      const radome = new THREE.Mesh(
+        new THREE.SphereGeometry(22, 20, 16),
+        new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35 }),
+      );
+      radome.position.set(0, 22, -45);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(5.5, 12, 12),
+        new THREE.MeshBasicMaterial({ color: 0xef4444 }),
+      );
+      beacon.position.set(0, 118, 0);
+      cityGroup.add(radome, beacon);
+
+      this.mainlandGroup.add(cityGroup);
+      this.cityClusters.push({
+        center: new THREE.Vector3(s.x, s.y, s.z),
+        group: cityGroup,
+        nuked: false,
+      });
+    }
+  }
+
+  /**
+   * Scorches a Mainland City / Base into glowing molten rubble after a Trident II D5 nuclear strike!
+   */
+  spawnMainlandNuclearCrater(pos: Vec3): void {
+    for (const cluster of this.cityClusters) {
+      if (cluster.center.distanceTo(new THREE.Vector3(pos.x, pos.y, pos.z)) < 550) {
+        cluster.nuked = true;
+        cluster.group.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const mesh = obj as THREE.Mesh;
+            mesh.scale.y *= 0.42;
+            mesh.position.y *= 0.42;
+            const mat = mesh.material as THREE.MeshStandardMaterial;
+            if (mat.color) mat.color.setHex(0x111111);
+            if (mat.emissive) {
+              mat.emissive.setHex(0xea580c);
+              mat.emissiveIntensity = 1.4;
+            }
+          }
+        });
+      }
+    }
+
+    // Glowing 360m molten nuclear crater & magma rim on the mainland coast
+    const craterGroup = new THREE.Group();
+    craterGroup.position.set(pos.x, Math.max(2, pos.y - 4), pos.z);
+
+    const magmaCore = new THREE.Mesh(
+      new THREE.CircleGeometry(145, 40),
+      new THREE.MeshBasicMaterial({
+        color: 0xffedd5,
+        side: THREE.DoubleSide,
+      }),
+    );
+    magmaCore.rotation.x = -Math.PI / 2;
+
+    const scorchedRim = new THREE.Mesh(
+      new THREE.RingGeometry(135, 240, 44),
+      new THREE.MeshBasicMaterial({
+        color: 0xea580c,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+      }),
+    );
+    scorchedRim.rotation.x = -Math.PI / 2;
+    scorchedRim.position.y = 0.6;
+
+    craterGroup.add(magmaCore, scorchedRim);
+    this.mainlandGroup.add(craterGroup);
   }
 
   setTimeOfDay(tod: TimeOfDay): void {
@@ -530,6 +710,7 @@ export class OceanEnvironment {
 
     this.water.visible = !isUnderwater;
     this.sky.visible = !isUnderwater;
+    this.mainlandGroup.visible = !isUnderwater;
     this.underwaterCanopy.visible = isUnderwater;
     this.marineSnow.visible = isUnderwater;
     this.godRaysGroup.visible =

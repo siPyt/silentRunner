@@ -23,6 +23,7 @@ import {
   updatePlayerSonarContacts,
 } from '@/game/sonar';
 import {
+  spawnPlayerNuclearMissile,
   spawnPlayerTorpedo,
   spawnPlayerVlsMissile,
   stepProjectiles,
@@ -150,6 +151,7 @@ export class GameWorldEngine {
       torpedoReserve: blueprint.torpedoTubeCount * 4,
       harpoonReserve: Math.ceil(blueprint.vlsCellCount * 0.6),
       tomahawkReserve: Math.floor(blueprint.vlsCellCount * 0.4),
+      nuclearReserve: 4,
       decoyReserve: this.subStats.maxDecoys,
       tubes: Array.from({ length: blueprint.torpedoTubeCount }, (_, idx) => ({
         index: idx + 1,
@@ -158,12 +160,21 @@ export class GameWorldEngine {
         ready: true,
       })),
       vlsCooldownSec: 0,
+      nuclearCooldownSec: 0,
       decoyCooldownSec: 0,
       activePingCooldownSec: 0,
       lastActivePingTime: -99,
     };
 
     const initialTimeOfDay: TimeOfDay = mission ? mission.timeOfDay : sector.defaultTimeOfDay;
+
+    const initialLandTargets = (sector.strategicTargets ?? []).map((st) => ({
+      ...st,
+      position: { ...st.position },
+      surfaceNormal: st.surfaceNormal ? { ...st.surfaceNormal } : undefined,
+      destroyed: false,
+      hitCount: 0,
+    }));
 
     this.state = {
       domain,
@@ -179,9 +190,11 @@ export class GameWorldEngine {
       heatScore: config.mode === 'ww3_mission' ? 65 : 0,
       player,
       vessels: [],
+      landTargets: initialLandTargets,
       projectiles: [],
       decoys: [],
       selectedTargetId: null,
+      selectedLandTargetId: initialLandTargets[0]?.id ?? null,
       followedProjectileId: null,
       objectives: [],
       missionStatus: 'active',
@@ -539,6 +552,20 @@ export class GameWorldEngine {
     this.state.selectedTargetId = vesselId;
   }
 
+  selectLandTarget(landTargetId: string | null): void {
+    this.state.selectedLandTargetId = landTargetId;
+  }
+
+  cycleLandTarget(): void {
+    const list = this.state.landTargets;
+    if (list.length === 0) return;
+    // Allow cycling through all Mainland/Moon/Earth targets PLUS 'FLEET' (currently locked vessel)
+    const options = [...list.map((l) => l.id), '__FLEET__'];
+    const current = this.state.selectedLandTargetId ?? list[0]!.id;
+    const idx = options.indexOf(current);
+    this.state.selectedLandTargetId = options[(idx + 1) % options.length]!;
+  }
+
   cycleSelectedTarget(): WorldVessel | null {
     const candidates = this.state.vessels.filter((v) => !v.destroyed && v.detected);
     if (candidates.length === 0) {
@@ -654,6 +681,71 @@ export class GameWorldEngine {
     return res;
   }
 
+  fireNuclearMissile(explicitTargetId?: string): {
+    projectile: ActiveProjectile | null;
+    reason?: string;
+  } {
+    const isSpace = this.state.domain === 'space';
+    const chosenId = explicitTargetId ?? this.state.selectedLandTargetId;
+
+    let targetPos = { x: 0, y: 20, z: -3900 };
+    let targetLabel = isSpace ? 'Planetary Colony' : 'Mainland Strategic Base';
+    let resolvedId: string | null = null;
+
+    if (chosenId === '__FLEET__') {
+      const fleetShip = this.resolveActiveOrNearestTarget();
+      if (fleetShip) {
+        targetPos = {
+          x: fleetShip.position.x,
+          y: -fleetShip.depthMeters,
+          z: fleetShip.position.z,
+        };
+        targetLabel = fleetShip.classified ? fleetShip.name : 'Naval Task Group';
+        resolvedId = fleetShip.id;
+      }
+    } else {
+      const land =
+        this.state.landTargets.find((lt) => lt.id === chosenId) ??
+        this.state.landTargets.find((lt) => !lt.destroyed) ??
+        this.state.landTargets[0];
+      if (land) {
+        targetPos = { ...land.position };
+        targetLabel = land.name;
+        resolvedId = land.id;
+        this.state.selectedLandTargetId = land.id;
+      }
+    }
+
+    const res = spawnPlayerNuclearMissile({
+      player: this.state.player,
+      targetPos,
+      targetLabel,
+      targetId: resolvedId,
+      infiniteAmmo: this.state.sandbox.infiniteAmmo,
+      isSpaceDomain: isSpace,
+    });
+
+    if (res.projectile) {
+      this.state.projectiles.push(res.projectile);
+      this.state.followedProjectileId = res.projectile.id;
+      this.pushEvent({
+        type: 'nuclear_launch',
+        position: { ...res.projectile.position },
+        message: isSpace
+          ? `☢ STRATEGIC LAUNCH! Planet-Cracker Thermonuclear MIRV inbound to ${targetLabel}!`
+          : `☢ STRATEGIC SLBM LAUNCH! Trident II D5 Thermonuclear Missile inbound to ${targetLabel}!`,
+        severity: 'critical',
+      });
+    } else if (res.reason) {
+      this.pushEvent({
+        type: 'radio_message',
+        message: res.reason,
+        severity: 'warning',
+      });
+    }
+    return res;
+  }
+
   steerWireTorpedoes(deltaDeg: number): number {
     let steered = 0;
     for (const p of this.state.projectiles) {
@@ -755,10 +847,15 @@ export class GameWorldEngine {
       this.state.vessels.filter((v) => v.destroyed).map((v) => v.id),
     );
 
+    const previouslyDestroyedLandIds = new Set(
+      this.state.landTargets.filter((lt) => lt.destroyed).map((lt) => lt.id),
+    );
+
     const weaponEvents = stepProjectiles({
       projectiles: this.state.projectiles,
       player: this.state.player,
       vessels: this.state.vessels,
+      landTargets: this.state.landTargets,
       decoys: this.state.decoys,
       invulnerablePlayer: this.state.sandbox.invulnerable,
       isSpaceDomain: this.state.domain === 'space',
@@ -768,6 +865,24 @@ export class GameWorldEngine {
 
     for (const ev of weaponEvents) {
       this.recordCombatEvent(ev);
+      if (ev.type === 'nuclear_detonation') {
+        // Immediate DEFCON 1 escalation upon any nuclear detonation!
+        this.escalateOpenWorldHeat(100);
+      }
+    }
+
+    // Reward newly obliterated Mainland / Moon / Earth Strategic Targets
+    for (const lt of this.state.landTargets) {
+      if (lt.destroyed && !previouslyDestroyedLandIds.has(lt.id)) {
+        this.state.sessionCreditsEarned += lt.bountyCredits;
+        this.state.sessionTonnageSunk += lt.strategicTonnage;
+        if (this.state.selectedLandTargetId === lt.id) {
+          const nextIntact = this.state.landTargets.find((cand) => !cand.destroyed);
+          if (nextIntact) {
+            this.state.selectedLandTargetId = nextIntact.id;
+          }
+        }
+      }
     }
 
     // Process newly sunk vessels -> rewards, DEFCON escalation, mission objectives

@@ -124,6 +124,49 @@ class NavalSoundEngine {
     this.playFilteredNoise(0.95, 920, 'bandpass', 0.22);
   }
 
+  playNuclearLaunch(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Two-tone strategic nuclear launch authorization klaxon + heavy booster roar
+    for (let i = 0; i < 2; i++) {
+      const t0 = now + i * 0.22;
+      const klaxon = ctx.createOscillator();
+      const kGain = ctx.createGain();
+      klaxon.type = 'sawtooth';
+      klaxon.frequency.setValueAtTime(i === 0 ? 520 : 780, t0);
+      kGain.gain.setValueAtTime(0.11, t0);
+      kGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.19);
+      klaxon.connect(kGain);
+      kGain.connect(ctx.destination);
+      klaxon.start(t0);
+      klaxon.stop(t0 + 0.2);
+    }
+    this.playFilteredNoise(1.65, 680, 'lowpass', 0.28);
+  }
+
+  playNuclearDetonation(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Colossal sub-bass thermonuclear shockwave + multi-second thunder rumble
+    const shockOsc = ctx.createOscillator();
+    const shockGain = ctx.createGain();
+    shockOsc.type = 'sawtooth';
+    shockOsc.frequency.setValueAtTime(118, now);
+    shockOsc.frequency.exponentialRampToValueAtTime(18, now + 3.1);
+    shockGain.gain.setValueAtTime(0.42, now);
+    shockGain.gain.exponentialRampToValueAtTime(0.0008, now + 3.2);
+    shockOsc.connect(shockGain);
+    shockGain.connect(ctx.destination);
+    shockOsc.start(now);
+    shockOsc.stop(now + 3.25);
+
+    this.playFilteredNoise(3.4, 320, 'lowpass', 0.38);
+  }
+
   playExplosion(magnitude = 1.0): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

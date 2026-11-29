@@ -1,5 +1,14 @@
 # Project Version History — Silent Running
 
+## `2026.11.28-00003` — 2026-11-28
+- **Summary**: Added Strategic Nuclear SLBM & Orbital Planet-Cracker MIRV Bombardment across Mainland coastal cities/bases, Moon colonies, and Earth with full 3D mushroom clouds, blinding thermal flashes, shockwaves, and molten craters.
+- **Deliverables**:
+  - Multi-stage Trident II D5 SLBM & Orbital MIRV ballistic weapons + 850m AoE shockwave damage (`src/game/weapons.ts`, `src/game/GameWorldEngine.ts`, `NavalModels.ts`, `SpaceModels.ts`).
+  - 3D Mainland mountainous coastline, illuminated coastal cities, and molten nuclear craters (`src/game/renderer/OceanEnvironment.ts`, `theatersAndMissions.ts`).
+  - 3D Moon Colony, Planet Capital, and Earth nuclear strike targets + glowing molten planetary impact scars (`src/game/renderer/SpaceEnvironment.ts`, `solarSystem.ts`).
+  - 850m 3D thermonuclear mushroom cloud, Wilson vapor rings, thermal flash, seismic shake, 6.5s Blast Witness Cam, HUD target picker, and shockwave audio (`EffectsManager.ts`, `SubmarineSceneController.ts`, `CombatArenaPage.tsx`, `TacticalSonarMap.tsx`, `soundEngine.ts`).
+  - 20/20 passing Vitest tests + synced iOS/Android Capacitor bundles.
+
 ## `2026.11.28-00002` — 2026-11-28
 - **Summary**: Fixed Space Mode 3D missile & Quantum Torpedo homing/collision across orbital altitudes and completed the `pmndrs/postprocessing` + `n8ao` SSAO, NASA 2K texture, Poly Haven HDRI, volumetric GLSL VFX, and Draco `.glb` asset override upgrade.
 - **Deliverables**:

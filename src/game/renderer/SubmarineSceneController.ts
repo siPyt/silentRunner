@@ -47,6 +47,8 @@ export interface ProjectedVesselMarker {
   category: VesselCategory;
   isSelected: boolean;
   isMissionTarget: boolean;
+  isLandTarget?: boolean;
+  destroyed?: boolean;
   xPx: number;
   yPx: number;
   onScreen: boolean;
@@ -85,6 +87,10 @@ export class SubmarineSceneController {
   private periscopeZoom: 1 | 4 | 12 = 1;
   private activeTimeOfDay: TimeOfDay = 'day';
   private particleTimer = 0;
+  private nuclearFlashTimer = 0;
+  private cameraShakeTimer = 0;
+  private nuclearPointLight: THREE.PointLight;
+  private nukeWitness: { pos: THREE.Vector3; timerSec: number } | null = null;
   private lastProjectedMarkers: ProjectedVesselMarker[] = [];
 
   private activePointers = new Map<number, { x: number; y: number }>();
@@ -93,14 +99,17 @@ export class SubmarineSceneController {
   private lastPinchDist = 0;
   private resizeObserver: ResizeObserver;
   private onPickVessel?: (vesselId: string) => void;
+  private onPickLandTarget?: (landTargetId: string) => void;
 
   constructor(
     private readonly container: HTMLElement,
     domain: TheaterDomain = 'naval',
     onPickVessel?: (vesselId: string) => void,
+    onPickLandTarget?: (landTargetId: string) => void,
   ) {
     this.activeDomain = domain;
     this.onPickVessel = onPickVessel;
+    this.onPickLandTarget = onPickLandTarget;
     if (domain === 'space') {
       this.orbitPitchRad = 0.26;
       this.orbitDistance = 62;
@@ -160,6 +169,8 @@ export class SubmarineSceneController {
     }
 
     this.effects = new EffectsManager(this.scene);
+    this.nuclearPointLight = new THREE.PointLight(0xff9e44, 0, 9000, 0.65);
+    this.scene.add(this.nuclearPointLight);
     this.bindInputGestures(this.renderer.domElement);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -205,6 +216,10 @@ export class SubmarineSceneController {
 
   getProjectedMarkers(): ProjectedVesselMarker[] {
     return this.lastProjectedMarkers;
+  }
+
+  hasActiveNukeWitness(): boolean {
+    return this.nukeWitness !== null && this.nukeWitness.timerSec > 0;
   }
 
   private applyPeriscopeFov(): void {
@@ -287,17 +302,21 @@ export class SubmarineSceneController {
         const rect = dom.getBoundingClientRect();
         const tapX = e.clientX - rect.left;
         const tapY = e.clientY - rect.top;
-        let bestId: string | null = null;
+        let bestMarker: ProjectedVesselMarker | null = null;
         let bestDist = 54;
         for (const m of this.lastProjectedMarkers) {
           const d = Math.hypot(tapX - m.xPx, tapY - m.yPx);
           if (d < bestDist) {
             bestDist = d;
-            bestId = m.id;
+            bestMarker = m;
           }
         }
-        if (bestId) {
-          this.onPickVessel(bestId);
+        if (bestMarker) {
+          if (bestMarker.isLandTarget) {
+            this.onPickLandTarget?.(bestMarker.id);
+          } else {
+            this.onPickVessel?.(bestMarker.id);
+          }
         }
       }
       this.activePointers.delete(e.pointerId);
@@ -555,6 +574,15 @@ export class SubmarineSceneController {
             this.effects.spawnSmokeColumn({ x: v.position.x, y: 3, z: v.position.z });
           }
         }
+        for (const lt of snapshot.landTargets) {
+          if (lt.destroyed && Math.random() < 0.35) {
+            this.effects.spawnSmokeColumn({
+              x: lt.position.x + (Math.random() - 0.5) * 90,
+              y: lt.position.y + 8,
+              z: lt.position.z + (Math.random() - 0.5) * 90,
+            });
+          }
+        }
       }
 
       for (const proj of snapshot.projectiles) {
@@ -570,13 +598,47 @@ export class SubmarineSceneController {
       if (this.processedEventIds.has(ev.id)) continue;
       this.processedEventIds.add(ev.id);
       if (ev.position) {
-        if (ev.type === 'explosion_hit' || ev.type === 'vessel_sunk') {
+        if (ev.type === 'nuclear_detonation') {
+          this.effects.spawnNuclearDetonation(ev.position, isSpace);
+          if (isSpace) {
+            this.spaceEnv?.spawnPlanetaryNuclearScar(ev.position);
+          } else {
+            this.ocean?.spawnMainlandNuclearCrater(ev.position);
+          }
+          this.nuclearFlashTimer = 2.8;
+          this.cameraShakeTimer = 3.2;
+          this.nuclearPointLight.position.set(ev.position.x, ev.position.y + 180, ev.position.z);
+          this.nuclearPointLight.intensity = 55;
+          this.nukeWitness = {
+            pos: new THREE.Vector3(ev.position.x, ev.position.y, ev.position.z),
+            timerSec: 6.5,
+          };
+        } else if (ev.type === 'explosion_hit' || ev.type === 'vessel_sunk') {
           this.effects.spawnExplosion(ev.position, ev.magnitude ?? 1.0);
         } else if (!isSpace && ev.type === 'missile_broach') {
           this.effects.spawnMissileBroachSplash(ev.position);
         } else if (ev.type === 'active_ping') {
           this.effects.spawnSonarPulseRing(ev.position, ev.severity === 'warning');
         }
+      }
+    }
+
+    // Decay nuclear thermal flash & dynamic ground-zero illumination
+    const baseExposure = isSpace ? 1.16 : 1.04;
+    if (this.nuclearFlashTimer > 0) {
+      this.nuclearFlashTimer = Math.max(0, this.nuclearFlashTimer - dt);
+      const flashNorm = this.nuclearFlashTimer / 2.8;
+      this.renderer.toneMappingExposure = baseExposure + Math.pow(flashNorm, 2.2) * 2.15;
+      this.nuclearPointLight.intensity = 55 * flashNorm;
+    } else {
+      this.renderer.toneMappingExposure = baseExposure;
+      this.nuclearPointLight.intensity = 0;
+    }
+
+    if (this.nukeWitness) {
+      this.nukeWitness.timerSec = Math.max(0, this.nukeWitness.timerSec - dt);
+      if (this.nukeWitness.timerSec <= 0) {
+        this.nukeWitness = null;
       }
     }
 
@@ -604,25 +666,49 @@ export class SubmarineSceneController {
         this.camera.position.z - Math.cos(bRad) * Math.cos(eRad) * 500,
       );
       this.camera.lookAt(lookTarget);
-    } else if (this.viewMode === 'weapon' && snapshot.followedProjectileId) {
-      const tracked = snapshot.projectiles.find((pr) => pr.id === snapshot.followedProjectileId);
+    } else if (this.viewMode === 'weapon') {
+      const tracked = snapshot.followedProjectileId
+        ? snapshot.projectiles.find((pr) => pr.id === snapshot.followedProjectileId)
+        : undefined;
       if (tracked) {
         const wHdg = THREE.MathUtils.degToRad(tracked.headingDeg);
+        const isNuke = tracked.weaponType === 'trident_nuke';
+        const backDist = isNuke ? 38 : 15;
+        const liftY = isNuke ? 12 : 3.8;
         this.camera.position.set(
-          tracked.position.x - Math.sin(wHdg) * 15,
-          tracked.position.y + 3.8,
-          tracked.position.z + Math.cos(wHdg) * 15,
+          tracked.position.x - Math.sin(wHdg) * backDist,
+          tracked.position.y + liftY,
+          tracked.position.z + Math.cos(wHdg) * backDist,
         );
         this.camera.lookAt(
-          tracked.position.x + Math.sin(wHdg) * 30,
+          tracked.position.x + Math.sin(wHdg) * 45,
           tracked.position.y,
-          tracked.position.z - Math.cos(wHdg) * 30,
+          tracked.position.z - Math.cos(wHdg) * 45,
         );
+      } else if (this.nukeWitness) {
+        // Panoramic Detonation Witness Shot framing the rising Mushroom Cloud / Planetary Fireball!
+        const wPos = this.nukeWitness.pos;
+        const panAngle = (6.5 - this.nukeWitness.timerSec) * 0.22;
+        const standoff = isSpace ? 720 : 1080;
+        this.camera.position.set(
+          wPos.x + Math.sin(panAngle) * standoff,
+          wPos.y + (isSpace ? 180 : 280),
+          wPos.z + Math.cos(panAngle) * standoff,
+        );
+        this.camera.lookAt(wPos.x, wPos.y + (isSpace ? 20 : 240), wPos.z);
       } else {
         this.updateOrbitCamera(playerWorldPos, playerHeadingRad);
       }
     } else {
       this.updateOrbitCamera(playerWorldPos, playerHeadingRad);
+    }
+
+    // Apply seismic nuclear shockwave camera shake
+    if (this.cameraShakeTimer > 0) {
+      this.cameraShakeTimer = Math.max(0, this.cameraShakeTimer - dt);
+      const mag = (this.cameraShakeTimer / 3.2) * 2.4;
+      this.camera.position.x += (Math.random() - 0.5) * mag;
+      this.camera.position.y += (Math.random() - 0.5) * mag;
     }
 
     this.camera.updateMatrixWorld();
@@ -705,6 +791,51 @@ export class SubmarineSceneController {
         xPx: onScreen ? screenX : clampedX,
         yPx: onScreen ? screenY : clampedY,
         onScreen,
+      });
+    }
+
+    // Also project Strategic Mainland Cities / Bases & Space Moon / Earth Colony Targets!
+    for (const lt of snapshot.landTargets) {
+      projVec.set(lt.position.x, lt.position.y + (snapshot.domain === 'space' ? 24 : 85), lt.position.z);
+      projVec.project(this.camera);
+
+      const inFront = projVec.z > -1 && projVec.z < 1;
+      if (!inFront) continue; // Only display strategic horizon markers when facing them so HUD stays clean
+
+      const screenX = (projVec.x * 0.5 + 0.5) * w;
+      const screenY = (-projVec.y * 0.5 + 0.5) * h;
+      const marginX = 52;
+      const marginYTop = 88;
+      const marginYBot = 175;
+      if (
+        screenX < marginX ||
+        screenX > w - marginX ||
+        screenY < marginYTop ||
+        screenY > h - marginYBot
+      ) {
+        continue;
+      }
+
+      const dist = Math.hypot(
+        lt.position.x - snapshot.player.position.x,
+        lt.position.z - snapshot.player.position.z,
+      );
+
+      markers.push({
+        id: lt.id,
+        label: `☢ ${lt.name}`,
+        subLabel: lt.destroyed ? 'CRATERED' : lt.categoryLabel,
+        rangeMeters: dist,
+        hullPct: lt.destroyed ? 0 : 100,
+        tdcPct: 100,
+        category: 'warship',
+        isSelected: snapshot.selectedLandTargetId === lt.id,
+        isMissionTarget: false,
+        isLandTarget: true,
+        destroyed: lt.destroyed,
+        xPx: screenX,
+        yPx: screenY,
+        onScreen: true,
       });
     }
 

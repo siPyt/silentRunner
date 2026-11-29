@@ -254,4 +254,90 @@ describe('Weapons, Open World DEFCON Escalation, Sandbox & WW3 Campaign (Integra
     }
     expect(thirdTarget.destroyed).toBe(true);
   });
+
+  it('launches Trident II D5 SLBM nuclear strike on Mainland city and vaporizes nearby warships', () => {
+    const engine = new GameWorldEngine({
+      domain: 'naval',
+      mode: 'open_world',
+      theaterId: 'giuk_gap',
+      subClassId: 'virginia',
+      upgrades: {
+        hullCoatingLevel: 0,
+        propulsorLevel: 0,
+        sonarArrayLevel: 0,
+        weaponsBayLevel: 0,
+      },
+    });
+    const snap = engine.getSnapshot();
+    const mainlandHq = snap.landTargets[0]!;
+    expect(mainlandHq.destroyed).toBe(false);
+
+    // Park a warship near the mainland naval base to test 850m AoE thermonuclear shockwave
+    const dockedFrigate = snap.vessels[0]!;
+    dockedFrigate.position = {
+      x: mainlandHq.position.x + 180,
+      y: 0,
+      z: mainlandHq.position.z + 220,
+    };
+    dockedFrigate.speedKnots = 0;
+
+    engine.selectLandTarget(mainlandHq.id);
+    const nukeRes = engine.fireNuclearMissile();
+    expect(nukeRes.projectile).not.toBeNull();
+    expect(nukeRes.projectile?.weaponType).toBe('trident_nuke');
+
+    let sawNukeDetonation = false;
+    for (let i = 0; i < 160; i++) {
+      engine.step(0.1);
+      if (snap.recentEvents.some((e) => e.type === 'nuclear_detonation')) {
+        sawNukeDetonation = true;
+        break;
+      }
+    }
+
+    expect(sawNukeDetonation).toBe(true);
+    expect(mainlandHq.destroyed).toBe(true);
+    expect(dockedFrigate.destroyed).toBe(true);
+    expect(snap.defcon).toBe(1);
+    expect(snap.sessionCreditsEarned).toBeGreaterThanOrEqual(mainlandHq.bountyCredits);
+  });
+
+  it('launches Space Orbital Thermonuclear MIRVs to nuke Moon Colonies and Earth', () => {
+    const engine = new GameWorldEngine({
+      domain: 'space',
+      mode: 'sandbox',
+      theaterId: 'sol_saturn_titan',
+      subClassId: 'seawolf',
+      upgrades: {
+        hullCoatingLevel: 2,
+        propulsorLevel: 2,
+        sonarArrayLevel: 2,
+        weaponsBayLevel: 2,
+      },
+    });
+    const snap = engine.getSnapshot();
+    const titanMoonColony = snap.landTargets.find((lt) => lt.kind === 'moon_colony')!;
+    const earthTarget = snap.landTargets.find((lt) => lt.name.includes('Earth'))!;
+    expect(titanMoonColony).toBeDefined();
+    expect(earthTarget).toBeDefined();
+
+    // 1. Nuke Titan Moon Colony
+    const moonLaunch = engine.fireNuclearMissile(titanMoonColony.id);
+    expect(moonLaunch.projectile).not.toBeNull();
+    for (let i = 0; i < 120; i++) {
+      engine.step(0.1);
+      if (titanMoonColony.destroyed) break;
+    }
+    expect(titanMoonColony.destroyed).toBe(true);
+
+    // 2. Nuke Earth from Space
+    snap.player.nuclearCooldownSec = 0;
+    const earthLaunch = engine.fireNuclearMissile(earthTarget.id);
+    expect(earthLaunch.projectile).not.toBeNull();
+    for (let i = 0; i < 160; i++) {
+      engine.step(0.1);
+      if (earthTarget.destroyed) break;
+    }
+    expect(earthTarget.destroyed).toBe(true);
+  });
 });

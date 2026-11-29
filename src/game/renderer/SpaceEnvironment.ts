@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
-import type { PlanetVisualConfig, TheaterSector } from '@/types/game';
+import type { PlanetVisualConfig, TheaterSector, Vec3 } from '@/types/game';
 
 const texLoader = new THREE.TextureLoader();
 const spaceTexCache = new Map<string, THREE.Texture>();
@@ -451,6 +451,82 @@ export class SpaceEnvironment {
 
       this.planetGroup.add(moonHolder);
     });
+
+    // 4. Visible 3D Blue Earth Globe in Outer Sectors so players can target & nuke Earth from anywhere in the Solar System!
+    if (pv.planetName !== 'Earth') {
+      const earthCenter = new THREE.Vector3(2250, 480, -4400);
+      const earthRadius = 240;
+      const remoteEarth = new THREE.Mesh(
+        new THREE.SphereGeometry(earthRadius, 48, 36),
+        new THREE.MeshStandardMaterial({
+          map: loadCachedTexture('/textures/planets/earth_atmos_2048.jpg'),
+          emissiveMap: loadCachedTexture('/textures/planets/earth_lights_2048.png'),
+          emissive: new THREE.Color(0xffcc66),
+          emissiveIntensity: 0.9,
+          roughness: 0.72,
+        }),
+      );
+      remoteEarth.position.copy(earthCenter);
+      this.planetGroup.add(remoteEarth);
+
+      const earthHalo = new THREE.Mesh(
+        new THREE.SphereGeometry(earthRadius * 1.08, 36, 28),
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.28,
+          side: THREE.BackSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      earthHalo.position.copy(earthCenter);
+      this.planetGroup.add(earthHalo);
+    }
+  }
+
+  /**
+   * Burns a permanent glowing molten nuclear impact crater & shockwave ring directly onto a 3D Planet, Moon, or Earth!
+   */
+  spawnPlanetaryNuclearScar(pos: Vec3): void {
+    const scarGroup = new THREE.Group();
+    scarGroup.position.set(pos.x, pos.y, pos.z);
+    // Orient crater disc facing toward the combat sector origin (0, 0, 0)
+    scarGroup.lookAt(0, 0, 0);
+
+    const moltenHeart = new THREE.Mesh(
+      new THREE.CircleGeometry(72, 36),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const lavaMantle = new THREE.Mesh(
+      new THREE.RingGeometry(64, 155, 44),
+      new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        transparent: true,
+        opacity: 0.94,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    lavaMantle.position.z = 1.2;
+
+    const scorchOuter = new THREE.Mesh(
+      new THREE.RingGeometry(145, 245, 44),
+      new THREE.MeshBasicMaterial({
+        color: 0xdc2626,
+        transparent: true,
+        opacity: 0.58,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    scorchOuter.position.z = 2.0;
+
+    scarGroup.add(moltenHeart, lavaMantle, scorchOuter);
+    this.planetGroup.add(scarGroup);
   }
 
   update(
