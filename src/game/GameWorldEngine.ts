@@ -1,0 +1,811 @@
+import { stepWorldVesselsAi } from '@/game/ai';
+import {
+  getEffectiveSubStats,
+  SUBMARINE_BLUEPRINTS,
+  type EffectiveSubStats,
+} from '@/game/data/submarines';
+import { THEATER_SECTORS, WW3_MISSIONS } from '@/game/data/theatersAndMissions';
+import { VESSEL_BLUEPRINTS } from '@/game/data/vessels';
+import {
+  normalizeHeading,
+  stepPlayerSubmarinePhysics,
+  THROTTLE_ORDER,
+} from '@/game/physics';
+import {
+  applyPlayerActiveSonarPing,
+  computeBearingDeg,
+  horizontalDistanceMeters,
+  updatePlayerSonarContacts,
+} from '@/game/sonar';
+import {
+  spawnPlayerTorpedo,
+  spawnPlayerVlsMissile,
+  stepProjectiles,
+} from '@/game/weapons';
+import type {
+  ActiveProjectile,
+  CombatEvent,
+  DefconLevel,
+  GameMode,
+  MissionObjective,
+  PlayerSubmarineState,
+  SubmarineClassId,
+  SubmarineUpgrades,
+  ThrottleSetting,
+  TimeOfDay,
+  VesselBlueprintId,
+  WorldSnapshot,
+  WorldVessel,
+} from '@/types/game';
+
+let vesselSeq = 100;
+
+const MERCHANT_SHIP_NAMES = [
+  'MV Atlantic Horizon',
+  'MV Pacific Sovereign',
+  'MT Nordic Meridian',
+  'MV Maersk Vanguard',
+  'MT Caspian Star',
+  'MV Emerald Express',
+  'MY Solaris Crown',
+  'MV Baltic Pioneer',
+];
+
+const WARSHIP_NAMES = [
+  'RFS Admiral Gorshkov',
+  'DDG Severomorsk',
+  'FFG Stoikiy',
+  'DDG Harbin',
+  'SSN Vepr',
+  'CGN Pyotr Velikiy',
+];
+
+export interface EngineStartConfig {
+  mode: GameMode;
+  subClassId: SubmarineClassId;
+  upgrades: SubmarineUpgrades;
+  theaterId?: string;
+  missionId?: string;
+}
+
+/**
+ * Deterministic modern submarine combat simulation engine.
+ * Supports Open-World Career Patrol (with DEFCON 5->1 naval response),
+ * Free-Roam Sandbox (live ship spawner & environment controls), and WW3 Campaign Missions.
+ */
+export class GameWorldEngine {
+  private state: WorldSnapshot;
+  private readonly subStats: EffectiveSubStats;
+  private openWorldSpawnTimerSec = 14;
+
+  constructor(config: EngineStartConfig) {
+    const blueprint = SUBMARINE_BLUEPRINTS[config.subClassId];
+    this.subStats = getEffectiveSubStats(blueprint, config.upgrades);
+
+    const mission =
+      config.mode === 'ww3_mission'
+        ? WW3_MISSIONS.find((m) => m.id === config.missionId) ?? WW3_MISSIONS[0]!
+        : undefined;
+
+    const sector =
+      THEATER_SECTORS.find(
+        (s) => s.id === (mission ? mission.theaterId : config.theaterId ?? 'giuk_gap'),
+      ) ?? THEATER_SECTORS[0]!;
+
+    const player: PlayerSubmarineState = {
+      classId: config.subClassId,
+      position: { x: 0, y: -48, z: 0 },
+      headingDeg: 0,
+      targetHeadingDeg: 0,
+      rudderInput: 0,
+      speedKnots: 8,
+      targetSpeedKnots: 8,
+      throttle: 'AHEAD_1_3',
+      depthMeters: 48,
+      targetDepthMeters: 48,
+      pitchDeg: 0,
+      rollDeg: 0,
+      hullIntegrity: blueprint.maxHullIntegrity,
+      maxHullIntegrity: blueprint.maxHullIntegrity,
+      silentRunning: false,
+      cavitating: false,
+      periscopeRaised: false,
+      radiatedNoiseDb: this.subStats.baseNoiseDb,
+      batteryReservePct: 100,
+      torpedoReserve: blueprint.torpedoTubeCount * 4,
+      harpoonReserve: Math.ceil(blueprint.vlsCellCount * 0.6),
+      tomahawkReserve: Math.floor(blueprint.vlsCellCount * 0.4),
+      decoyReserve: this.subStats.maxDecoys,
+      tubes: Array.from({ length: blueprint.torpedoTubeCount }, (_, idx) => ({
+        index: idx + 1,
+        loadedWeapon: 'mk48_torpedo' as const,
+        reloadRemainingSec: 0,
+        ready: true,
+      })),
+      vlsCooldownSec: 0,
+      decoyCooldownSec: 0,
+      activePingCooldownSec: 0,
+      lastActivePingTime: -99,
+    };
+
+    const initialTimeOfDay: TimeOfDay = mission ? mission.timeOfDay : sector.defaultTimeOfDay;
+
+    this.state = {
+      mode: config.mode,
+      missionId: mission?.id,
+      sector,
+      elapsedSec: 0,
+      paused: false,
+      timeOfDay: initialTimeOfDay,
+      thermoclineDepthMeters: sector.thermoclineDepthMeters,
+      seaFloorDepthMeters: sector.waterDepthMeters,
+      defcon: config.mode === 'ww3_mission' ? 2 : 5,
+      heatScore: config.mode === 'ww3_mission' ? 65 : 0,
+      player,
+      vessels: [],
+      projectiles: [],
+      decoys: [],
+      selectedTargetId: null,
+      followedProjectileId: null,
+      objectives: [],
+      missionStatus: 'active',
+      sessionTonnageSunk: 0,
+      sessionShipsSunk: 0,
+      sessionCreditsEarned: 0,
+      recentEvents: [],
+      sandbox: {
+        infiniteAmmo: config.mode === 'sandbox',
+        invulnerable: false,
+        aiAggression: 'realistic',
+        timeOfDay: initialTimeOfDay,
+      },
+    };
+
+    if (config.mode === 'ww3_mission' && mission) {
+      this.populateMission(mission.id);
+    } else if (config.mode === 'open_world') {
+      this.populateInitialOpenWorld();
+    } else {
+      this.populateStarterSandboxTargets();
+    }
+
+    // Run an initial sonar pass so nearby contacts initialize cleanly
+    updatePlayerSonarContacts(
+      this.state.player,
+      this.state.vessels,
+      this.state.thermoclineDepthMeters,
+      this.subStats.sonarGainBonusDb + 12,
+      1.5,
+    );
+    const firstDetected = this.state.vessels.find((v) => v.detected) ?? this.state.vessels[0];
+    if (firstDetected) {
+      this.state.selectedTargetId = firstDetected.id;
+    }
+  }
+
+  private populateMission(missionId: string): void {
+    const mission = WW3_MISSIONS.find((m) => m.id === missionId) ?? WW3_MISSIONS[0]!;
+    let targetTotal = 0;
+    for (const sp of mission.spawns) {
+      const bp = VESSEL_BLUEPRINTS[sp.blueprintId];
+      if (sp.isMissionTarget) targetTotal++;
+      this.state.vessels.push({
+        id: `vessel-${vesselSeq++}`,
+        blueprintId: sp.blueprintId,
+        name: sp.name,
+        hullNumber: sp.hullNumber,
+        category: bp.category,
+        faction: 'hostile',
+        position: { x: sp.offsetX, y: -bp.defaultDepthMeters, z: sp.offsetZ },
+        headingDeg: sp.headingDeg,
+        targetHeadingDeg: sp.headingDeg,
+        speedKnots: bp.cruiseSpeedKnots,
+        depthMeters: bp.defaultDepthMeters,
+        targetDepthMeters: bp.defaultDepthMeters,
+        pitchDeg: 0,
+        rollDeg: 0,
+        hull: bp.maxHull,
+        maxHull: bp.maxHull,
+        aiState: 'patrol',
+        aiTimerSec: 12,
+        fireCooldownSec: 8,
+        pingCooldownSec: 10,
+        lastPingTime: -99,
+        sinkingProgress: 0,
+        destroyed: false,
+        isMissionTarget: sp.isMissionTarget,
+        sonarQuality: sp.isMissionTarget ? 35 : 30,
+        classified: false,
+        detected: true,
+        bearingDeg: 0,
+        rangeMeters: Math.hypot(sp.offsetX, sp.offsetZ),
+      });
+    }
+
+    const objectives: MissionObjective[] = [
+      {
+        id: 'obj-primary',
+        description: `Sink designated primary mission target${targetTotal > 1 ? 's' : ''}`,
+        requiredCount: targetTotal,
+        currentCount: 0,
+        completed: false,
+      },
+    ];
+    this.state.objectives = objectives;
+    this.pushEvent({
+      type: 'radio_message',
+      message: `${mission.codeName}: Weapons free. Stay quiet and prosecute primary targets.`,
+      severity: 'info',
+    });
+  }
+
+  private populateInitialOpenWorld(): void {
+    const initialTraffic: Array<{
+      bp: VesselBlueprintId;
+      x: number;
+      z: number;
+      heading: number;
+    }> = [
+      { bp: 'container_ship', x: -550, z: 1650, heading: 95 },
+      { bp: 'supertanker', x: 420, z: 2250, heading: 270 },
+      { bp: 'mega_yacht', x: -950, z: 1350, heading: 65 },
+      { bp: 'lng_carrier', x: 1150, z: 2800, heading: 255 },
+      { bp: 'asw_frigate', x: 240, z: 2650, heading: 265 },
+    ];
+    for (const item of initialTraffic) {
+      this.spawnVesselAt(item.bp, item.x, item.z, item.heading, false);
+    }
+    this.pushEvent({
+      type: 'radio_message',
+      message: `OPEN OCEAN PATROL (${this.state.sector.name}): Free hunt authorized. Watch DEFCON escalation.`,
+      severity: 'info',
+    });
+  }
+
+  private populateStarterSandboxTargets(): void {
+    this.spawnVesselAt('container_ship', -380, 1450, 90, false);
+    this.spawnVesselAt('supertanker', 380, 1850, 270, false);
+    this.spawnVesselAt('guided_destroyer', 0, 2650, 180, false);
+    this.pushEvent({
+      type: 'radio_message',
+      message:
+        'SANDBOX RANGE ACTIVE: Tap [SPAWN SHIPS] anytime to drop Carriers, Tankers, Yachts, or Submarines!',
+      severity: 'info',
+    });
+  }
+
+  spawnSandboxVessel(blueprintId: VesselBlueprintId, count = 1): void {
+    const clampedCount = Math.max(1, Math.min(5, count));
+    const player = this.state.player;
+    const baseRad = (player.headingDeg * Math.PI) / 180;
+
+    for (let i = 0; i < clampedCount; i++) {
+      const spreadAngle = baseRad + (i - (clampedCount - 1) / 2) * 0.24;
+      const dist = 1350 + i * 260;
+      const x = player.position.x + Math.sin(spreadAngle) * dist;
+      const z = player.position.z + Math.cos(spreadAngle) * dist;
+      const heading = normalizeHeading(player.headingDeg + 90);
+      const spawned = this.spawnVesselAt(blueprintId, x, z, heading, false);
+      spawned.sonarQuality = 100;
+      spawned.detected = true;
+      spawned.classified = true;
+      this.state.selectedTargetId = spawned.id;
+    }
+
+    const bp = VESSEL_BLUEPRINTS[blueprintId];
+    this.pushEvent({
+      type: 'radio_message',
+      message: `Spawned ${clampedCount}x ${bp.name} ahead of bow.`,
+      severity: 'info',
+    });
+  }
+
+  spawnCarrierStrikeGroup(): void {
+    const p = this.state.player;
+    const rad = (p.headingDeg * Math.PI) / 180;
+    const centerX = p.position.x + Math.sin(rad) * 2400;
+    const centerZ = p.position.z + Math.cos(rad) * 2400;
+
+    const cv = this.spawnVesselAt('aircraft_carrier', centerX, centerZ, 120, false);
+    this.spawnVesselAt('guided_destroyer', centerX - 520, centerZ - 380, 120, false);
+    this.spawnVesselAt('asw_frigate', centerX + 520, centerZ - 340, 120, false);
+    this.spawnVesselAt('kirov_battlecruiser', centerX, centerZ + 560, 120, false);
+    cv.sonarQuality = 100;
+    cv.detected = true;
+    cv.classified = true;
+    this.state.selectedTargetId = cv.id;
+
+    this.pushEvent({
+      type: 'radio_message',
+      message: 'Full Carrier Strike Group spawned 2.4 km off your bow!',
+      severity: 'warning',
+    });
+  }
+
+  private spawnVesselAt(
+    blueprintId: VesselBlueprintId,
+    x: number,
+    z: number,
+    headingDeg: number,
+    hostileAlerted: boolean,
+  ): WorldVessel {
+    const bp = VESSEL_BLUEPRINTS[blueprintId];
+    const isCiv = bp.category === 'civilian';
+    const pool = isCiv ? MERCHANT_SHIP_NAMES : WARSHIP_NAMES;
+    const label = pool[vesselSeq % pool.length] ?? bp.name;
+    const vessel: WorldVessel = {
+      id: `vessel-${vesselSeq++}`,
+      blueprintId,
+      name: label,
+      hullNumber: `${bp.id.slice(0, 3).toUpperCase()}-${vesselSeq}`,
+      category: bp.category,
+      faction: isCiv ? 'neutral_shipping' : 'hostile',
+      position: { x, y: -bp.defaultDepthMeters, z },
+      headingDeg,
+      targetHeadingDeg: headingDeg,
+      speedKnots: bp.cruiseSpeedKnots,
+      depthMeters: bp.defaultDepthMeters,
+      targetDepthMeters: bp.defaultDepthMeters,
+      pitchDeg: 0,
+      rollDeg: 0,
+      hull: bp.maxHull,
+      maxHull: bp.maxHull,
+      aiState: hostileAlerted ? 'investigate' : 'patrol',
+      aiTimerSec: 15,
+      fireCooldownSec: 9,
+      pingCooldownSec: 6,
+      lastPingTime: -99,
+      sinkingProgress: 0,
+      destroyed: false,
+      isMissionTarget: false,
+      sonarQuality: 32,
+      classified: false,
+      detected: true,
+      bearingDeg: Math.round(computeBearingDeg(this.state.player.position, { x, y: 0, z })),
+      rangeMeters: Math.round(horizontalDistanceMeters(this.state.player.position, { x, y: 0, z })),
+    };
+    this.state.vessels.push(vessel);
+    return vessel;
+  }
+
+  getSnapshot(): WorldSnapshot {
+    return this.state;
+  }
+
+  setPaused(paused: boolean): void {
+    this.state.paused = paused;
+  }
+
+  setThrottle(throttle: ThrottleSetting): void {
+    this.state.player.throttle = throttle;
+  }
+
+  stepThrottle(delta: 1 | -1): void {
+    const idx = THROTTLE_ORDER.indexOf(this.state.player.throttle);
+    const nextIdx = Math.max(0, Math.min(THROTTLE_ORDER.length - 1, idx + delta));
+    this.state.player.throttle = THROTTLE_ORDER[nextIdx]!;
+  }
+
+  setRudderInput(rudder: number): void {
+    this.state.player.rudderInput = Math.max(-1, Math.min(1, rudder));
+  }
+
+  setTargetHeading(headingDeg: number): void {
+    this.state.player.rudderInput = 0;
+    this.state.player.targetHeadingDeg = normalizeHeading(headingDeg);
+  }
+
+  setTargetDepth(depthMeters: number): void {
+    const maxSafe = Math.max(30, this.state.seaFloorDepthMeters - 12);
+    this.state.player.targetDepthMeters = Math.max(0, Math.min(maxSafe, Math.round(depthMeters)));
+  }
+
+  adjustTargetDepth(deltaMeters: number): void {
+    this.setTargetDepth(this.state.player.targetDepthMeters + deltaMeters);
+  }
+
+  toggleSilentRunning(): boolean {
+    this.state.player.silentRunning = !this.state.player.silentRunning;
+    this.pushEvent({
+      type: 'radio_message',
+      message: this.state.player.silentRunning
+        ? 'RIGGED FOR ULTRA-QUIET: Non-essential machinery secured, speed capped to 1/3.'
+        : 'SILENT RUNNING SECURED: Normal reactor propulsion restored.',
+      severity: 'info',
+    });
+    return this.state.player.silentRunning;
+  }
+
+  togglePeriscope(): { raised: boolean; warning?: string } {
+    if (!this.state.player.periscopeRaised && this.state.player.depthMeters > 23) {
+      this.setTargetDepth(16);
+      return {
+        raised: false,
+        warning: 'Ascending to 16m periscope depth — mast will raise above 22m.',
+      };
+    }
+    this.state.player.periscopeRaised = !this.state.player.periscopeRaised;
+    return { raised: this.state.player.periscopeRaised };
+  }
+
+  selectTarget(vesselId: string | null): void {
+    this.state.selectedTargetId = vesselId;
+  }
+
+  cycleSelectedTarget(): WorldVessel | null {
+    const candidates = this.state.vessels.filter((v) => !v.destroyed && v.detected);
+    if (candidates.length === 0) {
+      this.state.selectedTargetId = null;
+      return null;
+    }
+    const currentIdx = candidates.findIndex((c) => c.id === this.state.selectedTargetId);
+    const next = candidates[(currentIdx + 1) % candidates.length]!;
+    this.state.selectedTargetId = next.id;
+    return next;
+  }
+
+  triggerActivePing(): boolean {
+    if (this.state.player.activePingCooldownSec > 0) return false;
+    this.state.player.activePingCooldownSec = 6.0;
+    this.state.player.lastActivePingTime = this.state.elapsedSec;
+    const count = applyPlayerActiveSonarPing(this.state.player, this.state.vessels);
+    this.pushEvent({
+      type: 'active_ping',
+      position: { ...this.state.player.position, y: -this.state.player.depthMeters },
+      message: `ACTIVE SONAR PING transmitted — ${count} contact(s) illuminated! (Own position exposed)`,
+      severity: 'info',
+    });
+    return true;
+  }
+
+  fireTorpedo(): ActiveProjectile | null {
+    const target =
+      this.state.vessels.find((v) => v.id === this.state.selectedTargetId && !v.destroyed) ?? null;
+    const proj = spawnPlayerTorpedo(
+      this.state.player,
+      target,
+      this.state.sandbox.infiniteAmmo,
+      this.subStats.reloadSeconds,
+    );
+    if (!proj) return null;
+
+    this.state.projectiles.push(proj);
+    this.state.followedProjectileId = proj.id;
+    this.pushEvent({
+      type: 'torpedo_launch',
+      position: { ...proj.position },
+      message: `Tube fired! Mk-48 ADCAP wire-guided torpedo running toward ${target?.classified ? target.name : `BRG ${Math.round(proj.commandedHeadingDeg)}°`}.`,
+      severity: 'info',
+    });
+    return proj;
+  }
+
+  fireVlsMissile(weaponType: 'ugm84_harpoon' | 'tomahawk_strike'): {
+    projectile: ActiveProjectile | null;
+    reason?: string;
+  } {
+    const target =
+      this.state.vessels.find((v) => v.id === this.state.selectedTargetId && !v.destroyed) ?? null;
+    const res = spawnPlayerVlsMissile(
+      this.state.player,
+      weaponType,
+      target,
+      this.state.sandbox.infiniteAmmo,
+    );
+    if (res.projectile) {
+      this.state.projectiles.push(res.projectile);
+      this.state.followedProjectileId = res.projectile.id;
+      this.pushEvent({
+        type: 'missile_launch',
+        position: { ...res.projectile.position },
+        message:
+          weaponType === 'tomahawk_strike'
+            ? 'VLS cell launched BGM-109 Maritime Strike Tomahawk!'
+            : 'VLS capsule launched UGM-84 Sub-Harpoon!',
+        severity: 'info',
+      });
+    } else if (res.reason) {
+      this.pushEvent({
+        type: 'radio_message',
+        message: res.reason,
+        severity: 'warning',
+      });
+    }
+    return res;
+  }
+
+  steerWireTorpedoes(deltaDeg: number): number {
+    let steered = 0;
+    for (const p of this.state.projectiles) {
+      if (p.ownerId === 'player' && p.weaponType === 'mk48_torpedo' && p.wireIntact && !p.exploded) {
+        p.targetId = null; // manual bearing override
+        p.commandedHeadingDeg = normalizeHeading(p.commandedHeadingDeg + deltaDeg);
+        steered++;
+      }
+    }
+    return steered;
+  }
+
+  deployDecoy(): boolean {
+    const p = this.state.player;
+    if (p.decoyCooldownSec > 0) return false;
+    if (!this.state.sandbox.infiniteAmmo && p.decoyReserve <= 0) return false;
+
+    if (!this.state.sandbox.infiniteAmmo) {
+      p.decoyReserve -= 1;
+    }
+    p.decoyCooldownSec = 5.0;
+
+    const rad = (p.headingDeg * Math.PI) / 180;
+    this.state.decoys.push({
+      id: `decoy-${this.state.elapsedSec}-${Math.random().toString(36).slice(2, 6)}`,
+      ownerId: 'player',
+      position: {
+        x: p.position.x - Math.sin(rad) * 18,
+        y: -p.depthMeters,
+        z: p.position.z - Math.cos(rad) * 18,
+      },
+      depthMeters: p.depthMeters,
+      remainingSec: 26,
+      noiseDb: 165,
+    });
+
+    this.pushEvent({
+      type: 'decoy_deployed',
+      position: { ...p.position, y: -p.depthMeters },
+      message: 'Acoustic Decoy Countermeasure deployed astern!',
+      severity: 'info',
+    });
+    return true;
+  }
+
+  updateSandboxSettings(patch: Partial<WorldSnapshot['sandbox']>): void {
+    this.state.sandbox = { ...this.state.sandbox, ...patch };
+    if (patch.timeOfDay) {
+      this.state.timeOfDay = patch.timeOfDay;
+    }
+  }
+
+  /**
+   * Advances simulation state by `dt` seconds.
+   */
+  step(rawDt: number): void {
+    if (this.state.paused || this.state.missionStatus !== 'active') return;
+    const dt = Math.min(0.1, Math.max(0.001, rawDt));
+    this.state.elapsedSec += dt;
+
+    const blueprint = SUBMARINE_BLUEPRINTS[this.state.player.classId];
+
+    // 1. Player Submarine Hydrodynamics & Crush Depth
+    stepPlayerSubmarinePhysics(
+      this.state.player,
+      blueprint,
+      this.subStats,
+      this.state.seaFloorDepthMeters,
+      this.state.sandbox.invulnerable,
+      dt,
+    );
+
+    // 2. Passive Sonar & Visual Periscope Tracking
+    updatePlayerSonarContacts(
+      this.state.player,
+      this.state.vessels,
+      this.state.thermoclineDepthMeters,
+      this.subStats.sonarGainBonusDb,
+      dt,
+    );
+
+    // 3. World Vessel AI, Escort Active Sonar & Counter-Fire
+    const aiEvents = stepWorldVesselsAi({
+      vessels: this.state.vessels,
+      player: this.state.player,
+      projectiles: this.state.projectiles,
+      thermoclineDepthMeters: this.state.thermoclineDepthMeters,
+      aiAggression: this.state.sandbox.aiAggression,
+      elapsedSec: this.state.elapsedSec,
+      dt,
+    });
+    for (const ev of aiEvents) {
+      this.recordCombatEvent(ev);
+    }
+
+    // 4. Projectiles & Impacts
+    const previouslyDestroyedIds = new Set(
+      this.state.vessels.filter((v) => v.destroyed).map((v) => v.id),
+    );
+
+    const weaponEvents = stepProjectiles({
+      projectiles: this.state.projectiles,
+      player: this.state.player,
+      vessels: this.state.vessels,
+      decoys: this.state.decoys,
+      invulnerablePlayer: this.state.sandbox.invulnerable,
+      elapsedSec: this.state.elapsedSec,
+      dt,
+    });
+
+    for (const ev of weaponEvents) {
+      this.recordCombatEvent(ev);
+    }
+
+    // Process newly sunk vessels -> rewards, DEFCON escalation, mission objectives
+    for (const v of this.state.vessels) {
+      if (v.destroyed && !previouslyDestroyedIds.has(v.id)) {
+        const bp = VESSEL_BLUEPRINTS[v.blueprintId];
+        this.state.sessionShipsSunk += 1;
+        this.state.sessionTonnageSunk += bp.tonnageTons;
+        this.state.sessionCreditsEarned += bp.bountyCredits;
+
+        // Alert nearby escorts to investigate explosion locus
+        for (const other of this.state.vessels) {
+          if (!other.destroyed && other.category !== 'civilian') {
+            if (horizontalDistanceMeters(other.position, v.position) < 6500) {
+              other.aiState = 'attack';
+              other.targetHeadingDeg = computeBearingDeg(other.position, this.state.player.position);
+            }
+          }
+        }
+
+        if (this.state.mode === 'open_world') {
+          this.escalateOpenWorldHeat(bp.heatGenerated);
+        }
+
+        if (this.state.selectedTargetId === v.id) {
+          this.cycleSelectedTarget();
+        }
+      }
+    }
+
+    // Cleanup expired projectiles & decoys
+    this.state.projectiles = this.state.projectiles.filter((p) => !p.exploded);
+    if (
+      this.state.followedProjectileId &&
+      !this.state.projectiles.some((p) => p.id === this.state.followedProjectileId)
+    ) {
+      this.state.followedProjectileId = null;
+    }
+
+    for (const d of this.state.decoys) {
+      d.remainingSec -= dt;
+    }
+    this.state.decoys = this.state.decoys.filter((d) => d.remainingSec > 0);
+
+    // 5. Open-World Dynamic Traffic & Hunter-Killer Reinforcement Spawner
+    if (this.state.mode === 'open_world') {
+      this.stepOpenWorldDirector(dt);
+    }
+
+    // 6. Check Player Defeat or WW3 Mission Victory
+    if (this.state.player.hullIntegrity <= 0) {
+      this.state.missionStatus = 'failed';
+      this.pushEvent({
+        type: 'radio_message',
+        message: 'HULL BREACH CRITICAL — Submarine lost with all hands.',
+        severity: 'critical',
+      });
+      return;
+    }
+
+    if (this.state.mode === 'ww3_mission') {
+      const sunkMissionTargets = this.state.vessels.filter(
+        (v) => v.isMissionTarget && v.destroyed,
+      ).length;
+      const primaryObj = this.state.objectives[0];
+      if (primaryObj) {
+        primaryObj.currentCount = sunkMissionTargets;
+        if (sunkMissionTargets >= primaryObj.requiredCount && !primaryObj.completed) {
+          primaryObj.completed = true;
+          const mission = WW3_MISSIONS.find((m) => m.id === this.state.missionId);
+          const bonus = mission?.rewardCredits ?? 2500;
+          this.state.sessionCreditsEarned += bonus;
+          this.state.missionStatus = 'victory';
+          this.pushEvent({
+            type: 'radio_message',
+            message: `MISSION ACCOMPLISHED! All primary WW3 targets neutralized (+${bonus} CR Command Bonus).`,
+            severity: 'success',
+          });
+        }
+      }
+    }
+  }
+
+  private escalateOpenWorldHeat(addedHeat: number): void {
+    const oldDefcon = this.state.defcon;
+    this.state.heatScore = Math.min(100, this.state.heatScore + addedHeat);
+
+    const newDefcon: DefconLevel =
+      this.state.heatScore >= 80
+        ? 1
+        : this.state.heatScore >= 58
+          ? 2
+          : this.state.heatScore >= 36
+            ? 3
+            : this.state.heatScore >= 16
+              ? 4
+              : 5;
+
+    if (newDefcon < oldDefcon) {
+      this.state.defcon = newDefcon;
+      this.pushEvent({
+        type: 'defcon_change',
+        message: `REGIONAL ESCALATION: Naval Command raised alert to DEFCON ${newDefcon}! Hunter-killer units dispatched!`,
+        severity: 'warning',
+      });
+
+      // Dispatch immediate naval response group around 2.8 - 3.6 km out
+      const angle = Math.random() * Math.PI * 2;
+      const rx = this.state.player.position.x + Math.sin(angle) * 3100;
+      const rz = this.state.player.position.z + Math.cos(angle) * 3100;
+      const inboundHeading = computeBearingDeg({ x: rx, y: 0, z: rz }, this.state.player.position);
+
+      if (newDefcon === 4) {
+        this.spawnVesselAt('asw_frigate', rx, rz, inboundHeading, true);
+      } else if (newDefcon === 3) {
+        this.spawnVesselAt('guided_destroyer', rx, rz, inboundHeading, true);
+      } else if (newDefcon === 2) {
+        this.spawnVesselAt('guided_destroyer', rx, rz, inboundHeading, true);
+        this.spawnVesselAt('akula_ssn', rx + 380, rz - 320, inboundHeading, true);
+      } else {
+        this.spawnVesselAt('kirov_battlecruiser', rx, rz, inboundHeading, true);
+        this.spawnVesselAt('akula_ssn', rx - 420, rz + 300, inboundHeading, true);
+      }
+    }
+  }
+
+  private stepOpenWorldDirector(dt: number): void {
+    // Slowly cool heat if silent running & not firing
+    if (this.state.player.silentRunning && this.state.heatScore > 0) {
+      this.state.heatScore = Math.max(0, this.state.heatScore - dt * 0.35);
+    }
+
+    this.openWorldSpawnTimerSec -= dt;
+    if (this.openWorldSpawnTimerSec > 0) return;
+    this.openWorldSpawnTimerSec = 26;
+
+    // Despawn ships that steamed > 9.5 km away and keep open ocean lively
+    this.state.vessels = this.state.vessels.filter(
+      (v) =>
+        (!v.destroyed || v.sinkingProgress < 1) &&
+        horizontalDistanceMeters(v.position, this.state.player.position) < 9500,
+    );
+
+    const activeCount = this.state.vessels.filter((v) => !v.destroyed).length;
+    if (activeCount < 7) {
+      const pool: VesselBlueprintId[] = [
+        'container_ship',
+        'supertanker',
+        'lng_carrier',
+        'mega_yacht',
+        'troop_transport',
+        'asw_frigate',
+        'guided_destroyer',
+        'aircraft_carrier',
+      ];
+      const pick = pool[Math.floor(Math.random() * pool.length)]!;
+      const angle = Math.random() * Math.PI * 2;
+      const dist = 2600 + Math.random() * 1400;
+      const sx = this.state.player.position.x + Math.sin(angle) * dist;
+      const sz = this.state.player.position.z + Math.cos(angle) * dist;
+      const crossHeading = normalizeHeading((angle * 180) / Math.PI + 115);
+      this.spawnVesselAt(pick, sx, sz, crossHeading, this.state.defcon <= 2);
+    }
+  }
+
+  private pushEvent(params: {
+    type: CombatEvent['type'];
+    message: string;
+    severity: CombatEvent['severity'];
+    position?: CombatEvent['position'];
+    magnitude?: number;
+  }): void {
+    this.recordCombatEvent({
+      id: `ev-${this.state.elapsedSec.toFixed(2)}-${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: this.state.elapsedSec,
+      ...params,
+    });
+  }
+
+  private recordCombatEvent(event: CombatEvent): void {
+    this.state.recentEvents = [event, ...this.state.recentEvents].slice(0, 14);
+  }
+}

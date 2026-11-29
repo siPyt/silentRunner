@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Silent Running</string>
+    <string name="title_activity_main">Silent Running</string>
+    <string name="package_name">com.silentrunning.subsim</string>
+    <string name="custom_url_scheme">com.silentrunning.subsim</string>
+</resources>

@@ -1,0 +1,17 @@
+{
+  "short_name": "Silent Running",
+  "name": "Silent Running — Modern 3D Submarine Combat",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "any",
+  "theme_color": "#020813",
+  "background_color": "#020813"
+}

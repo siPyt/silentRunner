@@ -1,0 +1,247 @@
+/* Silent Running — Tactical Naval Dark Theme & Mobile Safe-Area HUD Styles */
+
+:root,
+html.ion-palette-dark {
+  --ion-background-color: #020813;
+  --ion-background-color-rgb: 2, 8, 19;
+  --ion-text-color: #e2f1ff;
+  --ion-text-color-rgb: 226, 241, 255;
+
+  --ion-color-primary: #00e5ff;
+  --ion-color-primary-rgb: 0, 229, 255;
+  --ion-color-primary-contrast: #01131d;
+  --ion-color-primary-shade: #00c9e0;
+  --ion-color-primary-tint: #1ae8ff;
+
+  --ion-color-secondary: #10b981;
+  --ion-color-secondary-rgb: 16, 185, 129;
+  --ion-color-secondary-contrast: #021a12;
+
+  --ion-color-warning: #f59e0b;
+  --ion-color-danger: #ef4444;
+  --ion-color-success: #10b981;
+
+  --ion-card-background: rgba(7, 21, 41, 0.86);
+  --ion-item-background: rgba(7, 21, 41, 0.72);
+  --ion-toolbar-background: rgba(3, 12, 26, 0.92);
+  --ion-border-color: rgba(56, 189, 248, 0.22);
+
+  --sr-bg-deep: #020813;
+  --sr-panel: rgba(5, 16, 32, 0.82);
+  --sr-panel-strong: rgba(4, 13, 27, 0.94);
+  --sr-border: rgba(0, 229, 255, 0.26);
+  --sr-cyan: #00e5ff;
+  --sr-green: #22c55e;
+  --sr-amber: #f59e0b;
+  --sr-red: #ef4444;
+  --sr-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: #020813;
+  color: #e2f1ff;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+}
+
+/* Command Center Hub */
+.sr-hub-content {
+  --background: radial-gradient(circle at 50% 0%, #092547 0%, #030d1d 52%, #020813 100%);
+}
+
+.sr-grid-bg {
+  min-height: 100%;
+  background-image:
+    linear-gradient(rgba(0, 229, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 229, 255, 0.045) 1px, transparent 1px);
+  background-size: 36px 36px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px calc(env(safe-area-inset-bottom, 0px) + 28px);
+}
+
+.sr-glass-card {
+  background: var(--sr-panel);
+  border: 1px solid var(--sr-border);
+  border-radius: 14px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.sr-mono {
+  font-family: var(--sr-mono);
+  letter-spacing: 0.04em;
+}
+
+.sr-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: var(--sr-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  border: 1px solid rgba(0, 229, 255, 0.35);
+  background: rgba(0, 229, 255, 0.12);
+  color: #67e8f9;
+}
+
+/* Fullscreen 3D Combat Arena */
+.sr-arena-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #01060f;
+  touch-action: none;
+}
+
+.sr-canvas-host {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+
+.sr-hud-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding:
+    calc(env(safe-area-inset-top, 0px) + 8px)
+    calc(env(safe-area-inset-right, 0px) + 10px)
+    calc(env(safe-area-inset-bottom, 0px) + 10px)
+    calc(env(safe-area-inset-left, 0px) + 10px);
+}
+
+.sr-pointer-auto {
+  pointer-events: auto;
+}
+
+.sr-hud-panel {
+  background: rgba(3, 12, 24, 0.78);
+  border: 1px solid rgba(0, 229, 255, 0.28);
+  border-radius: 10px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
+}
+
+.sr-telemetry-chip {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 9px;
+  border-right: 1px solid rgba(0, 229, 255, 0.16);
+}
+
+.sr-telemetry-chip:last-child {
+  border-right: none;
+}
+
+.sr-telemetry-label {
+  font-family: var(--sr-mono);
+  font-size: 9px;
+  color: #7dd3fc;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+
+.sr-telemetry-value {
+  font-family: var(--sr-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: #f0f9ff;
+}
+
+.sr-tactical-btn {
+  pointer-events: auto;
+  border: 1px solid rgba(0, 229, 255, 0.35);
+  background: rgba(5, 22, 43, 0.84);
+  color: #e0f2fe;
+  font-family: var(--sr-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 7px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.sr-tactical-btn:active {
+  transform: scale(0.96);
+}
+
+.sr-tactical-btn.active {
+  background: rgba(0, 229, 255, 0.24);
+  border-color: #00e5ff;
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+}
+
+.sr-tactical-btn.danger {
+  border-color: rgba(239, 68, 68, 0.6);
+  background: rgba(127, 29, 29, 0.72);
+  color: #fecaca;
+}
+
+.sr-tactical-btn.fire {
+  border-color: rgba(245, 158, 11, 0.8);
+  background: linear-gradient(180deg, rgba(180, 83, 9, 0.88), rgba(124, 45, 18, 0.92));
+  color: #fef3c7;
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.3);
+}
+
+.sr-tactical-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Periscope FLIR Filter */
+.sr-flir-filter canvas {
+  filter: grayscale(100%) contrast(155%) brightness(1.12) sepia(100%) hue-rotate(82deg) saturate(260%);
+}
+
+@keyframes srPulseAlert {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.sr-alert-blink {
+  animation: srPulseAlert 0.85s infinite ease-in-out;
+}
+
+@media (max-width: 720px) {
+  .sr-telemetry-value {
+    font-size: 11px;
+  }
+  .sr-telemetry-chip {
+    padding: 3px 6px;
+  }
+  .sr-tactical-btn {
+    font-size: 10px;
+    padding: 6px 8px;
+  }
+}
