@@ -185,17 +185,33 @@ namespace SilentRunning.Rendering
                     float limber = Mathf.Pow(Mathf.Max(0f, Mathf.Sin(u * Mathf.PI * 28f)), 18f) * runoff;
                     c = Color.Lerp(c, new Color(0.29f, 0.21f, 0.16f, 1f), limber * 0.45f);
 
-                    if (seam && !missingTile) c *= 0.45f;
+                    // Recessed free-flooding ballast limber vent slots along port & stbd casing chines (v near 0.0 & 0.5)
+                    bool chineBand = Mathf.Min(Mathf.Abs(v - 0.5f), Mathf.Min(v, 1f - v)) < 0.016f;
+                    float slotPhase = Mathf.Repeat(u * 46f, 1f);
+                    bool limberSlot = chineBand && u > 0.16f && u < 0.84f && slotPhase > 0.22f && slotPhase < 0.78f;
+
+                    // Dashed weathered-white dorsal non-skid walkway stripes along top spine (v near 0.25)
+                    bool dorsalStripe = Mathf.Abs(Mathf.Abs(v - 0.25f) - 0.018f) < 0.0035f &&
+                                        u > 0.20f && u < 0.82f && Mathf.Repeat(u * 64f, 1f) < 0.62f;
+
+                    // Sacrificial zinc anodes near stern
+                    bool zincAnode = !seam && u > 0.10f && u < 0.18f && tileHash > 0.91f && tileHash <= 0.965f;
+
+                    if (dorsalStripe) c = Color.Lerp(c, new Color(0.76f, 0.79f, 0.81f, 1f), 0.58f + grit * 0.28f);
+                    if (zincAnode) c = new Color(0.52f, 0.56f, 0.60f, 1f);
+                    if (limberSlot) c = new Color(0.012f, 0.015f, 0.018f, 1f);
+                    else if (seam && !missingTile) c *= 0.45f;
+
                     c.a = 1f;
                     int idx = rowOff + x;
                     albedoPx[idx] = c;
 
-                    float hVal = missingTile ? 0.16f : (seam ? 0.22f : 0.64f + (tileHash - 0.5f) * 0.08f + (grit - 0.5f) * 0.12f);
+                    float hVal = limberSlot ? 0.04f : (zincAnode ? 0.82f : (missingTile ? 0.16f : (seam ? 0.22f : 0.64f + (tileHash - 0.5f) * 0.08f + (grit - 0.5f) * 0.12f)));
                     height[idx] = hVal;
 
-                    float metallic = missingTile ? 0.72f : 0.10f;
-                    float ao = seam || missingTile ? 0.34f : Mathf.Lerp(0.95f, 0.68f, scumBand);
-                    float wetSheen = Mathf.Lerp(0.28f, 0.82f, Mathf.Clamp01(grit * 1.15f - scumBand * 0.6f));
+                    float metallic = zincAnode ? 0.92f : (missingTile ? 0.72f : 0.10f);
+                    float ao = limberSlot ? 0.12f : (seam || missingTile ? 0.34f : Mathf.Lerp(0.95f, 0.68f, scumBand));
+                    float wetSheen = limberSlot ? 0.10f : Mathf.Lerp(0.28f, 0.82f, Mathf.Clamp01(grit * 1.15f - scumBand * 0.6f));
                     maskPx[idx] = new Color(metallic, ao, 0.5f, wetSheen);
                 }
             }
@@ -281,22 +297,33 @@ namespace SilentRunning.Rendering
                     float soot = Mathf.Clamp01((sootStreak - 0.55f) * 2.3f);
                     c = Color.Lerp(c, new Color(0.030f, 0.030f, 0.035f, 1f), soot * 0.75f);
 
-                    // Occasional subtle ochre/amber tactical maintenance stencil stripe
-                    if (panelRand > 0.94f && cy > 0.40f && cy < 0.56f && cx > 0.2f && cx < 0.8f)
+                    // Diagonal ochre/amber hazard chevron stencil on maintenance panels
+                    if (panelRand > 0.93f && cy > 0.36f && cy < 0.58f && cx > 0.18f && cx < 0.82f)
                     {
-                        c = Color.Lerp(c, new Color(0.56f, 0.34f, 0.09f, 1f), 0.65f * (1f - soot));
+                        float chev = Mathf.Repeat(cx * 14f + cy * 6f, 1f) < 0.55f ? 1f : 0.15f;
+                        c = Color.Lerp(c, new Color(0.68f, 0.42f, 0.09f, 1f), 0.68f * chev * (1f - soot));
                     }
+
+                    // Flush titanium rivet rows + hypervelocity micrometeorite impact craters
+                    bool rivetRow = !seam && (Mathf.Abs(cx - 0.07f) < 0.012f || Mathf.Abs(cx - 0.965f) < 0.012f) && Mathf.Repeat(cy * 8f, 1f) < 0.28f;
+                    float pitSeed = Hash21(Mathf.FloorToInt(u * 96f), Mathf.FloorToInt(v * 48f));
+                    float pitDist = Vector2.Distance(new Vector2(Mathf.Repeat(u * 96f, 1f), Mathf.Repeat(v * 48f, 1f)), new Vector2(0.5f, 0.5f));
+                    bool microPit = pitSeed > 0.985f && pitDist < 0.28f;
+                    bool pitRim = pitSeed > 0.985f && pitDist >= 0.28f && pitDist < 0.42f;
+
+                    if (rivetRow || pitRim) c = Color.Lerp(c, new Color(0.66f, 0.70f, 0.75f, 1f), 0.58f);
+                    if (microPit) c *= 0.25f;
 
                     if (seam) c *= 0.32f;
                     c.a = 1f;
                     int idx = rowOff + x;
                     albedoPx[idx] = c;
 
-                    height[idx] = seam ? 0.14f : 0.66f + (panelRand - 0.5f) * 0.12f + (microScratch - 0.5f) * 0.11f;
+                    height[idx] = microPit ? 0.08f : ((pitRim || rivetRow) ? 0.84f : (seam ? 0.14f : 0.66f + (panelRand - 0.5f) * 0.12f + (microScratch - 0.5f) * 0.11f));
 
-                    float metallic = Mathf.Clamp01(Mathf.Lerp(0.78f, 0.97f, edgeWear) * (1f - soot * 0.68f));
-                    float ao = seam ? 0.28f : Mathf.Lerp(0.96f, 0.66f, soot);
-                    float smooth = Mathf.Clamp01(Mathf.Lerp(0.34f, 0.80f, edgeWear + microScratch * 0.24f) * (1f - soot * 0.72f));
+                    float metallic = Mathf.Clamp01(((rivetRow || pitRim) ? 0.97f : Mathf.Lerp(0.78f, 0.97f, edgeWear)) * (1f - soot * 0.68f));
+                    float ao = microPit ? 0.18f : (seam ? 0.28f : Mathf.Lerp(0.96f, 0.66f, soot));
+                    float smooth = Mathf.Clamp01((microPit ? 0.15f : Mathf.Lerp(0.34f, 0.80f, edgeWear + microScratch * 0.24f)) * (1f - soot * 0.72f));
                     maskPx[idx] = new Color(metallic, ao, 0.5f, smooth);
                 }
             }
@@ -493,6 +520,63 @@ namespace SilentRunning.Rendering
                 }
             }
 
+            HDMaterial.ValidateMaterial(mat);
+            Cache[key] = mat;
+            return mat;
+        }
+
+        public static Material CreatePhaseCloakFieldMaterial()
+        {
+            var keep = Resources.Load<Material>("ShadersKeep/Ref_PhaseCloak_Field");
+            Shader sh = keep != null
+                ? keep.shader
+                : (Resources.Load<Shader>("Shaders/HdrpPhaseCloakField")
+                   ?? Shader.Find("SilentRunning/HdrpPhaseCloakField")
+                   ?? UnlitShader);
+            var mat = new Material(sh);
+            if (mat.HasProperty("_CloakOpacity")) mat.SetFloat("_CloakOpacity", 0f);
+            if (mat.HasProperty("_HdrBoost")) mat.SetFloat("_HdrBoost", 2.4f);
+            return mat;
+        }
+
+        public static Material GetEarthCloudsMaterial()
+        {
+            const string key = "earth_clouds_2k";
+            if (Cache.TryGetValue(key, out var existing) && existing != null) return existing;
+
+            var mat = new Material(LitShader);
+            HDMaterial.SetSurfaceType(mat, true);
+            mat.SetFloat("_BlendMode", 1f); // Additive atmospheric cloud layer
+            var tex = Resources.Load<Texture2D>("Textures/Planets/earth_clouds_2048")
+                      ?? Resources.Load<Texture2D>("Textures/Planets/earth_clouds_1024");
+            if (tex != null)
+            {
+                mat.SetTexture("_BaseColorMap", tex);
+                mat.SetTexture("_MainTex", tex);
+            }
+            mat.SetColor("_BaseColor", new Color(1f, 1f, 1f, 0.82f));
+            mat.SetFloat("_Smoothness", 0.15f);
+            HDMaterial.ValidateMaterial(mat);
+            Cache[key] = mat;
+            return mat;
+        }
+
+        public static Material GetSaturnRingsMaterial()
+        {
+            const string key = "saturn_rings_alpha";
+            if (Cache.TryGetValue(key, out var existing) && existing != null) return existing;
+
+            var mat = new Material(LitShader);
+            HDMaterial.SetSurfaceType(mat, true);
+            mat.SetFloat("_DoubleSidedEnable", 1f);
+            var tex = Resources.Load<Texture2D>("Textures/Planets/2k_saturn_ring_alpha");
+            if (tex != null)
+            {
+                mat.SetTexture("_BaseColorMap", tex);
+                mat.SetTexture("_MainTex", tex);
+            }
+            mat.SetColor("_BaseColor", new Color(0.88f, 0.82f, 0.68f, 0.86f));
+            mat.SetFloat("_Smoothness", 0.35f);
             HDMaterial.ValidateMaterial(mat);
             Cache[key] = mat;
             return mat;

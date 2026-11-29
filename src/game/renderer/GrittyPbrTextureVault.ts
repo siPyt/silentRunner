@@ -188,7 +188,37 @@ export function getSubmarineAnechoicPbrSet(): PbrTextureSet {
       g = g * (1 - limber) + 0.24 * limber;
       b = b * (1 - limber) + 0.18 * limber;
 
-      if (seam && !missingTile) {
+      // Recessed free-flooding ballast limber vent slots along mid-hull chine (u near 0.25 & 0.75)
+      const chineBand = Math.min(Math.abs(u - 0.25), Math.abs(u - 0.75)) < 0.014;
+      const slotCycle = (v * 44) % 1;
+      const limberVentSlot = chineBand && v > 0.16 && v < 0.84 && slotCycle > 0.22 && slotCycle < 0.78;
+
+      // Dashed weathered-white dorsal non-skid casing walkway lines (u near 0.485 & 0.515 on Lathe)
+      const dorsalStripe =
+        Math.abs(Math.abs(u - 0.5) - 0.018) < 0.0035 &&
+        v > 0.22 &&
+        v < 0.82 &&
+        (v * 64) % 1 < 0.62;
+
+      // Sacrificial silver-zinc anodes near stern (v < 0.22)
+      const zincAnode = !seam && v > 0.11 && v < 0.19 && tileHash > 0.91 && tileHash <= 0.964;
+
+      if (dorsalStripe) {
+        const wear = 0.55 + grit * 0.3;
+        r = r * (1 - wear) + 0.76 * wear;
+        g = g * (1 - wear) + 0.79 * wear;
+        b = b * (1 - wear) + 0.81 * wear;
+      }
+      if (zincAnode) {
+        r = 0.52;
+        g = 0.56;
+        b = 0.60;
+      }
+      if (limberVentSlot) {
+        r = 0.015;
+        g = 0.018;
+        b = 0.022;
+      } else if (seam && !missingTile) {
         r *= 0.45;
         g *= 0.45;
         b *= 0.45;
@@ -201,14 +231,20 @@ export function getSubmarineAnechoicPbrSet(): PbrTextureSet {
       albedoData[o + 2] = Math.round(clamp01(b) * 255);
       albedoData[o + 3] = 255;
 
-      heights[idx] = missingTile
-        ? 0.16
-        : seam
-          ? 0.22
-          : 0.64 + (tileHash - 0.5) * 0.08 + (grit - 0.5) * 0.12;
+      heights[idx] = limberVentSlot
+        ? 0.04
+        : zincAnode
+          ? 0.82
+          : missingTile
+            ? 0.16
+            : seam
+              ? 0.22
+              : 0.64 + (tileHash - 0.5) * 0.08 + (grit - 0.5) * 0.12;
 
-      const wetRough = clamp01(0.68 - clamp01(grit * 1.15 - scum * 0.6) * 0.46 + (seam ? 0.2 : 0));
-      const metal = missingTile ? 0.76 : 0.14;
+      const wetRough = limberVentSlot
+        ? 0.92
+        : clamp01(0.68 - clamp01(grit * 1.15 - scum * 0.6) * 0.46 + (seam ? 0.2 : 0));
+      const metal = zincAnode ? 0.92 : missingTile ? 0.76 : 0.14;
       const rv = Math.round(wetRough * 255);
       const mv = Math.round(metal * 255);
       roughData[o] = rv;
@@ -294,12 +330,34 @@ export function getSpaceStealthArmorPbrSet(): PbrTextureSet {
       g = g * (1 - soot) + 0.04 * soot;
       b = b * (1 - soot) + 0.048 * soot;
 
-      // Subtle ochre/amber MCRN maintenance stencil stripe
-      if (panelRand > 0.94 && cy > 0.4 && cy < 0.56 && cx > 0.2 && cx < 0.8) {
-        const st = 0.62 * (1 - soot);
-        r = r * (1 - st) + 0.68 * st;
-        g = g * (1 - st) + 0.42 * st;
-        b = b * (1 - st) + 0.11 * st;
+      // Subtle ochre/amber MCRN hazard chevron stencil on maintenance panels
+      if (panelRand > 0.93 && cy > 0.36 && cy < 0.58 && cx > 0.18 && cx < 0.82) {
+        const chevron = ((cx * 14 + cy * 6) % 1) < 0.55 ? 1 : 0.15;
+        const st = 0.68 * chevron * (1 - soot);
+        r = r * (1 - st) + 0.72 * st;
+        g = g * (1 - st) + 0.44 * st;
+        b = b * (1 - st) + 0.09 * st;
+      }
+
+      // Flush titanium rivet fasteners along panel borders + micrometeorite pitting
+      const rivetRow =
+        !seam &&
+        (Math.abs(cx - 0.07) < 0.012 || Math.abs(cx - 0.965) < 0.012) &&
+        (cy * 8) % 1 < 0.28;
+      const pitSeed = hash21(Math.floor(u * 96), Math.floor(v * 48));
+      const pitDist = Math.hypot((u * 96) % 1 - 0.5, (v * 48) % 1 - 0.5);
+      const microPit = pitSeed > 0.985 && pitDist < 0.28;
+      const pitRim = pitSeed > 0.985 && pitDist >= 0.28 && pitDist < 0.42;
+
+      if (rivetRow || pitRim) {
+        r = r * 0.45 + 0.38;
+        g = g * 0.45 + 0.40;
+        b = b * 0.45 + 0.44;
+      }
+      if (microPit) {
+        r *= 0.25;
+        g *= 0.25;
+        b *= 0.28;
       }
 
       if (seam) {
@@ -315,10 +373,20 @@ export function getSpaceStealthArmorPbrSet(): PbrTextureSet {
       albedoData[o + 2] = Math.round(clamp01(b) * 255);
       albedoData[o + 3] = 255;
 
-      heights[idx] = seam ? 0.14 : 0.66 + (panelRand - 0.5) * 0.12 + (scratch - 0.5) * 0.11;
+      heights[idx] = microPit
+        ? 0.08
+        : pitRim || rivetRow
+          ? 0.84
+          : seam
+            ? 0.14
+            : 0.66 + (panelRand - 0.5) * 0.12 + (scratch - 0.5) * 0.11;
 
-      const metal = clamp01((0.78 + edgeWear * 0.19) * (1 - soot * 0.65));
-      const rough = clamp01(0.58 - (edgeWear * 0.36 + scratch * 0.12) + soot * 0.32);
+      const metal = clamp01(
+        (rivetRow || pitRim ? 0.96 : 0.78 + edgeWear * 0.19) * (1 - soot * 0.65),
+      );
+      const rough = clamp01(
+        (microPit ? 0.88 : 0.58 - (edgeWear * 0.36 + scratch * 0.12)) + soot * 0.32,
+      );
       const rv = Math.round(rough * 255);
       const mv = Math.round(metal * 255);
       roughData[o] = rv;

@@ -365,6 +365,22 @@ namespace SilentRunning.UI
                     {
                         if (rib != null) rib.enabled = p.Cloaked;
                     }
+                    if (_playerRig.CloakFieldMat != null && _playerRig.CloakFieldMat.HasProperty("_CloakOpacity"))
+                    {
+                        float cur = _playerRig.CloakFieldMat.GetFloat("_CloakOpacity");
+                        _playerRig.CloakFieldMat.SetFloat("_CloakOpacity", Mathf.Lerp(cur, p.Cloaked ? 0.92f : 0f, dt * 6f));
+                    }
+
+                    // Reactive Cold-Gas RCS Attitude-Control Thruster Puffs!
+                    float yawRight = Mathf.Max(0f, p.RudderInput);
+                    float yawLeft = Mathf.Max(0f, -p.RudderInput);
+                    float pitchAct = Mathf.Clamp(Mathf.Abs(p.PitchDeg) / 22f, 0f, 0.45f);
+                    float scaleMod = p.Cloaked ? 0.30f : 1.0f;
+                    if (_playerRig.RcsPortFore != null) _playerRig.RcsPortFore.localScale = Vector3.one * (Mathf.Max(yawRight, pitchAct) * scaleMod);
+                    if (_playerRig.RcsStbdAft != null) _playerRig.RcsStbdAft.localScale = Vector3.one * (Mathf.Max(yawRight, pitchAct) * scaleMod);
+                    if (_playerRig.RcsStbdFore != null) _playerRig.RcsStbdFore.localScale = Vector3.one * (Mathf.Max(yawLeft, pitchAct) * scaleMod);
+                    if (_playerRig.RcsPortAft != null) _playerRig.RcsPortAft.localScale = Vector3.one * (Mathf.Max(yawLeft, pitchAct) * scaleMod);
+
                     if (_playerRig.EngineOrBowLight != null)
                         _playerRig.EngineOrBowLight.enabled = !p.Cloaked;
                 }
@@ -382,6 +398,8 @@ namespace SilentRunning.UI
                         _playerRig.DivePlanes.localRotation = Quaternion.Euler(-p.PitchDeg * 0.85f, 0f, 0f);
                     if (_playerRig.RudderFin != null)
                         _playerRig.RudderFin.localRotation = Quaternion.Euler(0f, -p.RudderInput * 24f, 0f);
+                    if (_playerRig.EngineOrBowLight != null)
+                        _playerRig.EngineOrBowLight.enabled = p.DepthMeters > 16f && !p.SilentRunning;
                 }
             }
 
@@ -416,11 +434,36 @@ namespace SilentRunning.UI
                     yPos = v.Position.y - v.SinkingProgress * 32f;
                 }
 
+                float dmgRatio = Mathf.Clamp01(1f - v.Hull / Mathf.Max(1f, v.MaxHull));
+                float dmgListDeg = dmgRatio > 0.35f ? (dmgRatio - 0.35f) * 16f : 0f;
+
                 rig.Root.transform.position = new Vector3(v.Position.x, yPos, v.Position.z);
                 rig.Root.transform.rotation = Quaternion.Euler(
                     wavePitch + v.SinkingProgress * 26f,
                     v.HeadingDeg,
-                    waveRoll + v.SinkingProgress * 42f);
+                    waveRoll + dmgListDeg + v.SinkingProgress * 42f);
+
+                if (dmgRatio > 0.35f && v.SinkingProgress < 0.85f)
+                {
+                    if (rig.DamageFireLight == null)
+                    {
+                        var fireGo = new GameObject("DeckFireLight");
+                        fireGo.transform.SetParent(rig.Root.transform, false);
+                        fireGo.transform.localPosition = new Vector3(0f, 9f, 2f);
+                        var fl = fireGo.AddComponent<Light>();
+                        fl.type = LightType.Point;
+                        fl.range = 140f;
+                        fl.color = new Color(1.0f, 0.42f, 0.10f);
+                        var hdFl = fireGo.AddComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>();
+                        hdFl.SetIntensity(48000f, UnityEngine.Rendering.HighDefinition.LightUnit.Lumen);
+                        rig.DamageFireLight = fl;
+                    }
+                    rig.DamageFireLight.intensity = (28000f + dmgRatio * 45000f) * (0.75f + 0.25f * Mathf.Sin(_sim.ElapsedSec * 19f + v.Position.x));
+                }
+                else if (rig.DamageFireLight != null)
+                {
+                    rig.DamageFireLight.intensity = 0f;
+                }
 
                 if (!v.Destroyed)
                 {

@@ -34,6 +34,7 @@ import {
 } from '@/game/renderer/SpaceModels';
 import type {
   CameraViewMode,
+  PeriscopeSensorMode,
   SubmarineClassId,
   TheaterDomain,
   TimeOfDay,
@@ -67,6 +68,9 @@ export class SubmarineSceneController {
   private renderer: THREE.WebGLRenderer;
   private composer: EffectComposer;
   private n8aoPass: N8AOPostPass;
+  private colorGradeEffect: HueSaturationEffect;
+  private contrastEffect: BrightnessContrastEffect;
+  private filmGrainEffect: NoiseEffect;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private ocean: OceanEnvironment | null = null;
@@ -158,19 +162,19 @@ export class SubmarineSceneController {
       luminanceSmoothing: 0.22,
       mipmapBlur: true,
     });
-    const colorGradeEffect = new HueSaturationEffect({
+    this.colorGradeEffect = new HueSaturationEffect({
       hue: 0.0,
       saturation: domain === 'space' ? -0.14 : -0.22,
     });
-    const contrastEffect = new BrightnessContrastEffect({
+    this.contrastEffect = new BrightnessContrastEffect({
       brightness: -0.02,
       contrast: 0.14,
     });
-    const filmGrainEffect = new NoiseEffect({
+    this.filmGrainEffect = new NoiseEffect({
       blendFunction: BlendFunction.OVERLAY,
       premultiply: true,
     });
-    filmGrainEffect.blendMode.opacity.value = 0.085;
+    this.filmGrainEffect.blendMode.opacity.value = 0.085;
 
     const smaaEffect = new SMAAEffect({ preset: SMAAPreset.HIGH });
     const vignetteEffect = new VignetteEffect({ darkness: 0.36, offset: 0.34 });
@@ -180,9 +184,9 @@ export class SubmarineSceneController {
       new EffectPass(
         this.camera,
         bloomEffect,
-        colorGradeEffect,
-        contrastEffect,
-        filmGrainEffect,
+        this.colorGradeEffect,
+        this.contrastEffect,
+        this.filmGrainEffect,
         smaaEffect,
         vignetteEffect,
         toneMappingEffect,
@@ -209,8 +213,24 @@ export class SubmarineSceneController {
     if (mode !== 'periscope') {
       this.camera.fov = 52;
       this.camera.updateProjectionMatrix();
+      this.setSensorMode('optical');
     } else {
       this.applyPeriscopeFov();
+    }
+  }
+
+  setSensorMode(sensor: PeriscopeSensorMode): void {
+    if (sensor === 'flir' && this.viewMode === 'periscope') {
+      // AN/BVS-1 High-Contrast White-Hot FLIR Thermal Imaging!
+      this.colorGradeEffect.saturation = -0.92;
+      this.contrastEffect.contrast = 0.42;
+      this.contrastEffect.brightness = 0.06;
+      this.filmGrainEffect.blendMode.opacity.value = 0.19;
+    } else {
+      this.colorGradeEffect.saturation = this.activeDomain === 'space' ? -0.14 : -0.22;
+      this.contrastEffect.contrast = 0.14;
+      this.contrastEffect.brightness = -0.02;
+      this.filmGrainEffect.blendMode.opacity.value = 0.085;
     }
   }
 
@@ -392,11 +412,23 @@ export class SubmarineSceneController {
       if (isSpace) {
         const sRig = buildSpaceSubmarineMesh(snapshot.player.classId);
         this.playerRig = sRig;
-        preservedPlayerParts = [sRig.cloakShell, ...sRig.thrusterGlows];
+        preservedPlayerParts = [
+          sRig.cloakShell,
+          sRig.propeller,
+          sRig.rcsPlumes.portFore,
+          sRig.rcsPlumes.stbdFore,
+          sRig.rcsPlumes.portAft,
+          sRig.rcsPlumes.stbdAft,
+        ];
       } else {
         const nRig = buildSubmarineMesh(snapshot.player.classId);
         this.playerRig = nRig;
-        preservedPlayerParts = [nRig.periscopeMast];
+        preservedPlayerParts = [nRig.periscopeMast, nRig.propeller];
+        if (nRig.bowSpotLight) {
+          preservedPlayerParts.push(nRig.bowSpotLight, nRig.bowSpotLight.target);
+        }
+        if (nRig.bowBeamMesh) preservedPlayerParts.push(nRig.bowBeamMesh);
+        if (nRig.surfaceWakeMesh) preservedPlayerParts.push(nRig.surfaceWakeMesh);
       }
       this.loadedPlayerSubClass = snapshot.player.classId;
       this.scene.add(this.playerRig.root);
@@ -417,22 +449,39 @@ export class SubmarineSceneController {
     this.playerRig.root.rotation.z = THREE.MathUtils.degToRad(p.rollDeg);
 
     if (isSpace && 'cloakShell' in this.playerRig) {
-      // Animate Active Phase-Cloak Field & Fusion Drive Thruster Plumes!
+      // Animate Conformal Hexagonal Fresnel Phase-Cloak Field, RCS Vernier Jets & Fusion Plumes!
       const sRig = this.playerRig;
-      const targetOpacity = p.cloaked ? 0.22 : 1.0;
+      const targetOpacity = p.cloaked ? 0.18 : 1.0;
       for (const hm of sRig.hullMeshes) {
         const mat = hm.material as THREE.Material & { opacity: number };
         mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, Math.min(1, dt * 6));
       }
-      const shellMat = sRig.cloakShell.material as THREE.MeshBasicMaterial;
-      const desiredShell = p.cloaked
-        ? 0.34 + 0.12 * Math.sin(snapshot.elapsedSec * 5.5)
-        : 0.0;
-      shellMat.opacity = THREE.MathUtils.lerp(shellMat.opacity, desiredShell, Math.min(1, dt * 6));
+      sRig.cloakMaterial.uniforms.uTime!.value = snapshot.elapsedSec;
+      const curCloak = sRig.cloakMaterial.uniforms.uOpacity!.value as number;
+      sRig.cloakMaterial.uniforms.uOpacity!.value = THREE.MathUtils.lerp(
+        curCloak,
+        p.cloaked ? 0.92 : 0.0,
+        Math.min(1, dt * 6),
+      );
+
+      // Reactive Cold-Gas RCS Vernier Thruster Puffs during yaw/pitch maneuvers!
+      const yawRight = Math.max(0, p.rudderInput);
+      const yawLeft = Math.max(0, -p.rudderInput);
+      const pitchPulse = Math.min(0.45, Math.abs(p.pitchDeg) / 22);
+      const setRcs = (mesh: THREE.Mesh, strength: number) => {
+        const mat = mesh.material as THREE.MeshBasicMaterial;
+        const eff = p.cloaked ? strength * 0.25 : strength;
+        mat.opacity = THREE.MathUtils.lerp(mat.opacity, eff * 0.85, Math.min(1, dt * 14));
+        mesh.scale.set(1, 0.4 + eff * 1.1, 1);
+      };
+      setRcs(sRig.rcsPlumes.portFore, Math.max(yawRight, pitchPulse));
+      setRcs(sRig.rcsPlumes.stbdAft, Math.max(yawRight, pitchPulse));
+      setRcs(sRig.rcsPlumes.stbdFore, Math.max(yawLeft, pitchPulse));
+      setRcs(sRig.rcsPlumes.portAft, Math.max(yawLeft, pitchPulse));
 
       const thrustScale = Math.max(0.15, Math.abs(p.speedKnots) / 28);
       for (const glow of sRig.thrusterGlows) {
-        glow.scale.set(1, p.cloaked ? thrustScale * 0.35 : thrustScale * 1.25, 1);
+        glow.scale.set(1, p.cloaked ? thrustScale * 0.32 : thrustScale * 1.25, 1);
         (glow.material as THREE.MeshBasicMaterial).color.setHex(
           p.cloaked ? 0x6366f1 : p.cavitating ? 0xf97316 : 0x38bdf8,
         );
@@ -445,6 +494,29 @@ export class SubmarineSceneController {
         targetMastY,
         Math.min(1, dt * 4.5),
       );
+
+      // Volumetric Underwater Bow Searchlight (extinguished in Silent Running or near surface)
+      const subLightsOn = p.depthMeters > 16 && !p.silentRunning;
+      if (this.playerRig.bowSpotLight) {
+        this.playerRig.bowSpotLight.intensity = THREE.MathUtils.lerp(
+          this.playerRig.bowSpotLight.intensity,
+          subLightsOn ? 5.5 : 0,
+          Math.min(1, dt * 5),
+        );
+      }
+      if (this.playerRig.bowBeamMesh) {
+        const bm = this.playerRig.bowBeamMesh.material as THREE.MeshBasicMaterial;
+        bm.opacity = THREE.MathUtils.lerp(bm.opacity, subLightsOn ? 0.13 : 0, Math.min(1, dt * 5));
+      }
+
+      // Surfaced / Awash Whitewater Bow-Wave Collar
+      if (this.playerRig.surfaceWakeMesh) {
+        const wm = this.playerRig.surfaceWakeMesh.material as THREE.MeshBasicMaterial;
+        const awash = p.depthMeters < 8.5 ? (1 - p.depthMeters / 8.5) * Math.min(1, Math.abs(p.speedKnots) / 14) : 0;
+        wm.opacity = awash * 0.52;
+        const pulse = 1 + Math.sin(snapshot.elapsedSec * 5.2) * 0.08;
+        this.playerRig.surfaceWakeMesh.scale.set(pulse, pulse, 1);
+      }
     }
 
     this.playerRig.divePlanes.rotation.x = THREE.MathUtils.degToRad(p.pitchDeg * 0.85);
@@ -490,13 +562,30 @@ export class SubmarineSceneController {
         yPos = -v.depthMeters - v.sinkingProgress * 35;
       }
 
+      // Progressive battle-damage listing heel angle + flickering burning deck fire illumination!
+      const dmgRatio = Math.max(0, 1 - v.hull / Math.max(1, v.maxHull));
+      const damageListRad = dmgRatio > 0.35 ? (dmgRatio - 0.35) * 0.26 : 0;
+
       rig.root.position.set(v.position.x, yPos, v.position.z);
       rig.root.rotation.order = 'YXZ';
       rig.root.rotation.y = Math.PI - hdgRad;
       rig.root.rotation.x =
         -THREE.MathUtils.degToRad(v.pitchDeg) - wavePitch + v.sinkingProgress * 0.42;
       rig.root.rotation.z =
-        THREE.MathUtils.degToRad(v.rollDeg) + waveRoll + v.sinkingProgress * 0.68;
+        THREE.MathUtils.degToRad(v.rollDeg) + waveRoll + damageListRad + v.sinkingProgress * 0.68;
+
+      if (dmgRatio > 0.35 && v.sinkingProgress < 0.85) {
+        if (!rig.damageFireLight) {
+          const fireLight = new THREE.PointLight(0xff6b1a, 0, 120, 1.2);
+          fireLight.position.set(0, 8, 2);
+          rig.root.add(fireLight);
+          rig.damageFireLight = fireLight;
+        }
+        rig.damageFireLight.intensity =
+          (2.2 + dmgRatio * 4.5) * (0.75 + 0.25 * Math.sin(snapshot.elapsedSec * 19 + v.position.x));
+      } else if (rig.damageFireLight) {
+        rig.damageFireLight.intensity = 0;
+      }
 
       if (rig.radarSpinner && !v.destroyed) {
         rig.radarSpinner.rotation.y += dt * 2.6;

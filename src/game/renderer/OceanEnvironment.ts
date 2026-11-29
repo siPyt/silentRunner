@@ -694,6 +694,17 @@ export class OceanEnvironment {
     this.floorMaterial.uniforms.uTime!.value = elapsedSec;
     (this.floorMaterial.uniforms.uCameraPos!.value as THREE.Vector3).copy(camera.position);
 
+    // Dynamic Storm Sheet-Lightning Flashes illuminating storm swells & ship silhouettes!
+    if (this.currentTimeOfDay === 'storm') {
+      const boltCycle = elapsedSec % 9.5;
+      const flash =
+        (boltCycle > 0.12 && boltCycle < 0.20) || (boltCycle > 0.26 && boltCycle < 0.31)
+          ? 1.0
+          : Math.max(0, 1 - Math.abs(boltCycle - 0.31) * 4.5) * 0.35;
+      this.sunLight.intensity = p.sunIntensity + flash * 6.5;
+      this.hemiLight.intensity = p.hemiIntensity + flash * 2.8;
+    }
+
     this.sunLight.position.copy(focusAnchor).addScaledVector(this.sunDirection, 320);
     this.sunLight.target.position.copy(focusAnchor);
     this.sunLight.target.updateMatrixWorld();

@@ -58,6 +58,7 @@ namespace SilentRunning.EditorTools
             CreateKeepMaterial("Assets/Resources/ShadersKeep/Ref_HDRP_Lit.mat", "HDRP/Lit");
             CreateKeepMaterial("Assets/Resources/ShadersKeep/Ref_HDRP_Unlit.mat", "HDRP/Unlit");
             CreateKeepMaterial("Assets/Resources/ShadersKeep/Ref_Particles_Unlit.mat", "SilentRunning/HdrpVolumetricParticle");
+            CreateKeepMaterial("Assets/Resources/ShadersKeep/Ref_PhaseCloak_Field.mat", "SilentRunning/HdrpPhaseCloakField");
 
             // 2. Ensure HDRenderPipelineGlobalSettings & Runtime Resources via HDRP internal API
             EnsureHdrpGlobalSettingsAndResources();

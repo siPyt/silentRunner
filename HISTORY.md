@@ -1,5 +1,11 @@
 # Project Version History — Silent Running
 
+## `2026.11.28-00005` — 2026-11-28
+- **Summary**: Added conformal hexagonal Fresnel Phase-Cloak shaders (GLSL + HDRP HLSL), reactive cold-gas RCS vernier jets, recessed SSN ballast limber slots & dorsal walkway markings, underwater bow spotlight, GPU FLIR thermal post-processing, storm sheet-lightning, burning warship deck fires, rotating 2K HDRP Earth clouds, and radial UV-mapped Saturn rings; double-checked via Roslyn C# compile, C# runtime combat simulation execution, `20/20` Vitest tests, and `npm run cap:sync`.
+- **Deliverables**:
+  - `unity/Assets/Resources/Shaders/HdrpPhaseCloakField.shader`, `PbrMaterialVault.cs`, `HdrpEnvironmentDirector.cs`, `NavalAndSpaceRigFactory.cs`, `SilentRunningMasterController.cs`, `HdrpBootstrapBuilder.cs`.
+  - `src/game/renderer/GrittyPbrTextureVault.ts`, `SpaceModels.ts`, `NavalModels.ts`, `OceanEnvironment.ts`, `SubmarineSceneController.ts`, `CombatArenaPage.tsx`, `tests/integration/uiFlow.test.tsx`.
+
 ## `2026.11.28-00004` — 2026-11-28
 - **Summary**: Authored the native **Unity `2022.3.26f1` HDRP (`14.0.11`)** 3D edition in `/unity` (GPU FFT ocean, volumetric clouds/fog, SSGI/SSR/SSAO, custom HDRP volumetric FBM particle HLSL shader, 2K weathered anechoic SSN & battle-scarred razor-chined space stealth cruiser) AND upgraded the Web/Capacitor renderer with matching 2K normal/roughness/metalness PBR maps and Cold-War 35mm cinema post-processing.
 - **Deliverables**:

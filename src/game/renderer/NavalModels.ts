@@ -11,12 +11,16 @@ export interface SubmarineRig {
   periscopeMast: THREE.Object3D;
   divePlanes: THREE.Object3D;
   rudderFin: THREE.Object3D;
+  bowSpotLight?: THREE.SpotLight;
+  bowBeamMesh?: THREE.Mesh;
+  surfaceWakeMesh?: THREE.Mesh;
 }
 
 export interface VesselRig {
   root: THREE.Group;
   radarSpinner?: THREE.Object3D;
   heliRotor?: THREE.Object3D;
+  damageFireLight?: THREE.PointLight;
 }
 
 const subHullTexCache = new Map<string, THREE.CanvasTexture>();
@@ -624,7 +628,58 @@ export function buildSubmarineMesh(classId: SubmarineClassId): SubmarineRig {
   root.add(propeller);
   enableMeshShadows(root);
 
-  return { root, propeller, periscopeMast, divePlanes, rudderFin };
+  // Volumetric Underwater Bow Searchlight + Beam Cone (extinguished automatically in Silent Running!)
+  const bowSpotLight = new THREE.SpotLight(0xbae6fd, 0, 165, 0.46, 0.65, 1.1);
+  bowSpotLight.position.set(0, hullRadius * 0.35, hullLength * 0.48);
+  bowSpotLight.target.position.set(0, -4, hullLength * 0.48 + 90);
+  root.add(bowSpotLight, bowSpotLight.target);
+
+  const beamGeo = new THREE.ConeGeometry(16, 68, 20, 1, true);
+  beamGeo.translate(0, -34, 0);
+  beamGeo.rotateX(-Math.PI / 2);
+  const bowBeamMesh = new THREE.Mesh(
+    beamGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  bowBeamMesh.position.set(0, hullRadius * 0.35, hullLength * 0.48);
+  bowBeamMesh.castShadow = false;
+  root.add(bowBeamMesh);
+
+  // Awash / Surfaced Whitewater Bow-Wave & Casing Foam Collar!
+  const wakeRingGeo = new THREE.RingGeometry(hullRadius * 1.02, hullRadius * 1.95, 28, 1, -0.95, 1.9);
+  const surfaceWakeMesh = new THREE.Mesh(
+    wakeRingGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0xf0f9ff,
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  surfaceWakeMesh.rotateX(-Math.PI / 2);
+  surfaceWakeMesh.rotateZ(Math.PI / 2);
+  surfaceWakeMesh.position.set(0, 0.25, hullLength * 0.34);
+  surfaceWakeMesh.castShadow = false;
+  root.add(surfaceWakeMesh);
+
+  return {
+    root,
+    propeller,
+    periscopeMast,
+    divePlanes,
+    rudderFin,
+    bowSpotLight,
+    bowBeamMesh,
+    surfaceWakeMesh,
+  };
 }
 
 /**

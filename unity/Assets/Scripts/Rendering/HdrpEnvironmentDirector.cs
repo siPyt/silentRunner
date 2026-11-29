@@ -475,17 +475,31 @@ namespace SilentRunning.Rendering
                 PbrMaterialVault.GetPlanetMaterial(sector.PlanetTextureName, Color.white, isEarth);
             _rotatingPlanet = planetGo.transform;
 
+            if (isEarth)
+            {
+                var cloudGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                cloudGo.name = "EarthCloudCanopy_2K";
+                Destroy(cloudGo.GetComponent<Collider>());
+                cloudGo.transform.SetParent(_spaceWorldRoot.transform, false);
+                cloudGo.transform.position = planetCenter;
+                cloudGo.transform.localScale = Vector3.one * (planetRadius * 2.024f);
+                var cloudR = cloudGo.GetComponent<Renderer>();
+                cloudR.sharedMaterial = PbrMaterialVault.GetEarthCloudsMaterial();
+                cloudR.shadowCastingMode = ShadowCastingMode.Off;
+                _rotatingClouds = cloudGo.transform;
+            }
+
             if (sector.HasRings)
             {
-                var ringGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                ringGo.name = "PlanetaryIceRings";
-                Destroy(ringGo.GetComponent<Collider>());
+                var ringGo = new GameObject("PlanetaryIceRings");
                 ringGo.transform.SetParent(_spaceWorldRoot.transform, false);
                 ringGo.transform.position = planetCenter;
                 ringGo.transform.rotation = Quaternion.Euler(16f, 0f, 14f);
-                ringGo.transform.localScale = new Vector3(planetRadius * 4.5f, 1.2f, planetRadius * 4.5f);
-                ringGo.GetComponent<Renderer>().sharedMaterial =
-                    PbrMaterialVault.GetSolidMetal("planet_rings_" + sector.Id, new Color(0.76f, 0.70f, 0.56f), 0.1f, 0.45f);
+                var rMf = ringGo.AddComponent<MeshFilter>();
+                rMf.sharedMesh = BuildPlanetaryAnnularRingMesh(planetRadius * 1.32f, planetRadius * 2.42f, 64);
+                var rMr = ringGo.AddComponent<MeshRenderer>();
+                rMr.sharedMaterial = PbrMaterialVault.GetSaturnRingsMaterial();
+                rMr.shadowCastingMode = ShadowCastingMode.Off;
             }
 
             // 3. Colonized 3D Moons with Geodesic Colony Domes & Rotating Orbital Spacedock Rings
@@ -605,10 +619,66 @@ namespace SilentRunning.Rendering
                     Mathf.Cos(z * 0.038f - timeSec * 1.15f) * 0.45f) * amp;
         }
 
+        private static Mesh BuildPlanetaryAnnularRingMesh(float innerRadius, float outerRadius, int segs)
+        {
+            var mesh = new Mesh { name = "PlanetaryRadialRings" };
+            var verts = new Vector3[(segs + 1) * 2];
+            var uvs = new Vector2[(segs + 1) * 2];
+            var tris = new int[segs * 12];
+
+            for (int i = 0; i <= segs; i++)
+            {
+                float frac = i / (float)segs;
+                float ang = frac * Mathf.PI * 2f;
+                float cx = Mathf.Cos(ang);
+                float cz = Mathf.Sin(ang);
+
+                verts[i * 2] = new Vector3(cx * innerRadius, 0f, cz * innerRadius);
+                uvs[i * 2] = new Vector2(0f, frac);
+                verts[i * 2 + 1] = new Vector3(cx * outerRadius, 0f, cz * outerRadius);
+                uvs[i * 2 + 1] = new Vector2(1f, frac);
+            }
+
+            int t = 0;
+            for (int i = 0; i < segs; i++)
+            {
+                int a = i * 2;
+                int b = a + 1;
+                int c = a + 2;
+                int d = a + 3;
+                // Top face (+Y)
+                tris[t++] = a; tris[t++] = c; tris[t++] = b;
+                tris[t++] = b; tris[t++] = c; tris[t++] = d;
+                // Bottom face (-Y)
+                tris[t++] = a; tris[t++] = b; tris[t++] = c;
+                tris[t++] = b; tris[t++] = d; tris[t++] = c;
+            }
+
+            mesh.vertices = verts;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateNormals();
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
         private void Update()
         {
             if (_rotatingPlanet != null)
                 _rotatingPlanet.Rotate(Vector3.up, Time.deltaTime * 0.65f, Space.World);
+            if (_rotatingClouds != null)
+                _rotatingClouds.Rotate(Vector3.up, Time.deltaTime * 0.92f, Space.World);
+
+            // Dynamic Arctic Storm Sheet-Lightning Flashes illuminating storm swells & warships!
+            if (_currentDomain == TheaterDomain.Naval && _currentWeather == TimeOfDayPreset.ArcticStorm && _sunLight != null)
+            {
+                float bolt = Time.time % 9.5f;
+                float flash = ((bolt > 0.12f && bolt < 0.20f) || (bolt > 0.26f && bolt < 0.31f))
+                    ? 1.0f
+                    : Mathf.Max(0f, 1f - Mathf.Abs(bolt - 0.31f) * 4.5f) * 0.35f;
+                _sunLight.intensity = 42000f + flash * 68000f;
+            }
         }
     }
 }

@@ -13,8 +13,13 @@ namespace SilentRunning.Rendering
         public Transform DivePlanes;
         public Transform RudderFin;
         public List<Renderer> CloakPulseRibs = new List<Renderer>();
+        public Material CloakFieldMat;
         public List<Renderer> RadiatorVanes = new List<Renderer>();
         public List<Renderer> ThrusterCones = new List<Renderer>();
+        public Transform RcsPortFore;
+        public Transform RcsStbdFore;
+        public Transform RcsPortAft;
+        public Transform RcsStbdAft;
         public Light EngineOrBowLight;
     }
 
@@ -23,6 +28,7 @@ namespace SilentRunning.Rendering
         public GameObject Root;
         public Transform RadarSpinner;
         public Transform RotorOrRing;
+        public Light DamageFireLight;
     }
 
     /// <summary>
@@ -315,7 +321,27 @@ namespace SilentRunning.Rendering
                 rig.ThrusterCones.Add(plumeGo.GetComponent<Renderer>());
             }
 
-            // 8. Sleek Conformal Phase-Cloak Cherenkov Emitter Strips along Hull Chines (replaces crude sphere!)
+            // 8. Conformal Hexagonal Fresnel Phase-Cloak Distortion Shell + Reactive Cold-Gas RCS Plumes!
+            var cloakFieldMat = PbrMaterialVault.CreatePhaseCloakFieldMaterial();
+            var cloakShellMesh = GenerateSleekChinedSpaceHullMesh(len * 1.03f, halfSpan * 0.72f, 3.55f, 40);
+            var cloakShellGo = CreateMeshChild(root.transform, "ConformalPhaseCloakField", cloakShellMesh, cloakFieldMat, Vector3.zero);
+            cloakShellGo.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            rig.CloakFieldMat = cloakFieldMat;
+
+            var rcsConeMesh = GenerateBowSonarCapMesh(0.32f, 2.6f, 8, 12);
+            var rcsJetMat = PbrMaterialVault.GetEmissiveUnlit("rcs_cold_gas_jet", new Color(1.8f, 3.2f, 4.5f));
+            Transform MakeRcsJet(string jName, float x, float z, float yawDeg)
+            {
+                var jGo = CreateMeshChild(root.transform, jName, rcsConeMesh, rcsJetMat, new Vector3(x, 0.22f, z));
+                jGo.transform.localRotation = Quaternion.Euler(0f, yawDeg, 0f);
+                jGo.transform.localScale = Vector3.zero;
+                return jGo.transform;
+            }
+            rig.RcsPortFore = MakeRcsJet("RCS_Jet_PortFore", -halfSpan * 0.58f, len * 0.30f, -90f);
+            rig.RcsStbdFore = MakeRcsJet("RCS_Jet_StbdFore", halfSpan * 0.58f, len * 0.30f, 90f);
+            rig.RcsPortAft = MakeRcsJet("RCS_Jet_PortAft", -halfSpan * 0.58f, -len * 0.38f, -90f);
+            rig.RcsStbdAft = MakeRcsJet("RCS_Jet_StbdAft", halfSpan * 0.58f, -len * 0.38f, 90f);
+
             var ribStripMesh = GeneratePyramidalFrustumMesh(0.14f, 0.14f, len * 0.78f, 0.08f, 0.08f, len * 0.72f);
             foreach (Vector3 rp in new[] { new Vector3(-halfSpan * 0.66f, 0f, -2f), new Vector3(halfSpan * 0.66f, 0f, -2f), new Vector3(0f, 1.65f, -2f) })
             {

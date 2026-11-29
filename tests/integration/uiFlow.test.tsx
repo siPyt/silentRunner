@@ -21,8 +21,14 @@ describe('Full UI & 3D Model Verification — Naval Ocean & Solar System Cloakin
     for (const subId of ['virginia', 'seawolf', 'astute'] as const) {
       const navalRig = buildSubmarineMesh(subId);
       const spaceRig = buildSpaceSubmarineMesh(subId);
-      expect(navalRig.root.children.length).toBeGreaterThan(4);
-      expect(spaceRig.hullMeshes.length).toBeGreaterThan(4);
+      expect(navalRig.root.children.length).toBeGreaterThan(10);
+      expect(navalRig.bowSpotLight).toBeDefined();
+      expect(navalRig.bowBeamMesh).toBeDefined();
+      expect(navalRig.surfaceWakeMesh).toBeDefined();
+      expect(spaceRig.hullMeshes.length).toBeGreaterThan(15);
+      expect(spaceRig.cloakMaterial.uniforms.uOpacity).toBeDefined();
+      expect(spaceRig.rcsPlumes.portFore).toBeDefined();
+      expect(spaceRig.rcsPlumes.stbdAft).toBeDefined();
     }
     for (const bp of ALL_VESSEL_BLUEPRINTS) {
       expect(buildVesselMesh(bp.id).root.children.length).toBeGreaterThan(1);

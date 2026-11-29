@@ -483,7 +483,11 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                 sceneCtrlRef.current?.setPeriscopeZoom(z);
               }}
               onToggleSensorMode={() =>
-                setPeriscopeSensor((prev) => (prev === 'optical' ? 'flir' : 'optical'))
+                setPeriscopeSensor((prev) => {
+                  const next = prev === 'optical' ? 'flir' : 'optical';
+                  sceneCtrlRef.current?.setSensorMode(next);
+                  return next;
+                })
               }
               onSnapToTarget={() => {
                 if (selectedTarget) {

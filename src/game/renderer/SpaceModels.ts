@@ -10,7 +10,14 @@ import type { SubmarineClassId, VesselBlueprintId, WeaponType } from '@/types/ga
 export interface SpaceSubRig extends SubmarineRig {
   hullMeshes: THREE.Mesh[];
   cloakShell: THREE.Mesh;
+  cloakMaterial: THREE.ShaderMaterial;
   thrusterGlows: THREE.Mesh[];
+  rcsPlumes: {
+    portFore: THREE.Mesh;
+    stbdFore: THREE.Mesh;
+    portAft: THREE.Mesh;
+    stbdAft: THREE.Mesh;
+  };
 }
 
 function enableShadows(obj: THREE.Object3D): void {
@@ -267,6 +274,49 @@ export function buildSpaceSubmarineMesh(classId: SubmarineClassId): SpaceSubRig 
     }
   }
 
+  // Recessed Dorsal Cryo-Conduit Trench & Spherical He-3 Pressure Flasks
+  for (const cx of [-0.36, 0.36]) {
+    const pipe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.08, length * 0.42, 8),
+      titaniumTrimMat,
+    );
+    pipe.rotateX(Math.PI / 2);
+    pipe.position.set(cx, 1.56, -length * 0.16);
+    root.add(pipe);
+    hullMeshes.push(pipe);
+  }
+  for (let f = 0; f < 4; f++) {
+    const flask = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), titaniumTrimMat);
+    flask.position.set(f % 2 === 0 ? -0.58 : 0.58, 1.48, -length * 0.30 - Math.floor(f / 2) * 1.15);
+    root.add(flask);
+    hullMeshes.push(flask);
+  }
+
+  // Reactive Cold-Gas RCS Attitude-Control Thruster Puff Cones!
+  const makeRcsPlume = (x: number, z: number, dirX: number): THREE.Mesh => {
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(0.32, 2.6, 10),
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    cone.rotation.z = dirX > 0 ? -Math.PI / 2 : Math.PI / 2;
+    cone.position.set(x + dirX * 1.45, 0.2, z);
+    cone.castShadow = false;
+    root.add(cone);
+    return cone;
+  };
+  const rcsPlumes = {
+    portFore: makeRcsPlume(halfSpan * 0.52, length * 0.3, 1),
+    stbdFore: makeRcsPlume(-halfSpan * 0.52, length * 0.3, -1),
+    portAft: makeRcsPlume(halfSpan * 0.52, -length * 0.38, 1),
+    stbdAft: makeRcsPlume(-halfSpan * 0.52, -length * 0.38, -1),
+  };
+
   // 7. Forward Articulated Canards & 4 Swept Graphene Waste-Heat Radiator Vanes
   const divePlanes = new THREE.Group();
   const canard = new THREE.Mesh(new THREE.BoxGeometry(halfSpan * 1.45, 0.14, 1.7), darkCarbonMat);
@@ -345,19 +395,59 @@ export function buildSpaceSubmarineMesh(classId: SubmarineClassId): SpaceSubRig 
   }
   root.add(propeller);
 
-  // 9. Sleek Conformal Phase-Cloak Cherenkov Emitter Strips along Chines
-  const stripGeo = new THREE.BoxGeometry(halfSpan * 1.42, 0.22, length * 0.74);
-  const cloakShell = new THREE.Mesh(
-    stripGeo,
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.0,
-      depthWrite: false,
-    }),
-  );
-  cloakShell.position.set(0, 0.1, -1.5);
+  // 9. Conformal Hexagonal Fresnel Active Phase-Cloak Distortion Shell!
+  const cloakGeo = createSleekChinedSpaceHullGeometry(length * 1.03, halfSpan * 0.72, 3.18, 40);
+  const cloakMaterial = new THREE.ShaderMaterial({
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      varying vec3 vLocal;
+      void main() {
+        vLocal = position;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - wp.xyz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      varying vec3 vLocal;
+
+      float hexGrid(vec2 p) {
+        p *= 1.85;
+        vec2 r = vec2(1.0, 1.7320508);
+        vec2 h = r * 0.5;
+        vec2 a = mod(p, r) - h;
+        vec2 b = mod(p - h, r) - h;
+        vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+        float edge = 0.5 - max(abs(gv.x), dot(abs(gv), normalize(r)));
+        return smoothstep(0.07, 0.01, edge);
+      }
+
+      void main() {
+        if (uOpacity <= 0.005) discard;
+        float fresnel = pow(1.0 - clamp(abs(dot(normalize(vNormalW), normalize(vViewDir))), 0.0, 1.0), 2.4);
+        float scan = 0.55 + 0.45 * sin(vLocal.z * 0.38 - uTime * 5.2);
+        float hex = hexGrid(vLocal.xz + vec2(0.0, uTime * 0.4));
+        vec3 col = mix(vec3(0.08, 0.62, 0.98), vec3(0.45, 0.35, 1.0), scan);
+        float alpha = clamp((fresnel * 0.85 + hex * 0.32 * scan) * uOpacity, 0.0, 0.92);
+        gl_FragColor = vec4(col * (1.2 + fresnel * 1.4), alpha);
+      }
+    `,
+  });
+  const cloakShell = new THREE.Mesh(cloakGeo, cloakMaterial);
   root.add(cloakShell);
 
   enableShadows(root);
@@ -371,7 +461,9 @@ export function buildSpaceSubmarineMesh(classId: SubmarineClassId): SpaceSubRig 
     rudderFin,
     hullMeshes,
     cloakShell,
+    cloakMaterial,
     thrusterGlows,
+    rcsPlumes,
   };
 }
 
