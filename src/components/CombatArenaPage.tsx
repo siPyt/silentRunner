@@ -41,6 +41,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
   const rewardsRecordedRef = useRef(false);
   const timeScaleRef = useRef<1 | 2 | 4>(1);
   const viewModeRef = useRef<CameraViewMode>('orbit');
+  const autoWeaponCamRef = useRef(false);
 
   const [snapshot, setSnapshot] = useState<WorldSnapshot | null>(null);
   const [projectedMarkers, setProjectedMarkers] = useState<ProjectedVesselMarker[]>([]);
@@ -78,6 +79,9 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
       } else {
         ctrl?.snapPeriscopeToBearing(snap.player.headingDeg);
       }
+    }
+    if (nextView !== 'weapon') {
+      autoWeaponCamRef.current = false;
     }
     ctrl?.setViewMode(nextView);
     viewModeRef.current = nextView;
@@ -188,7 +192,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
           }
           soundEngine.playNuclearDetonation();
           void platformService.impactHeavy();
-          setNukeFlashAlpha(0.88);
+          setNukeFlashAlpha(0.36);
         } else if (ev.type === 'explosion_hit' || ev.type === 'vessel_sunk') {
           soundEngine.playExplosion(ev.magnitude ?? 1.0);
           void platformService.impactHeavy();
@@ -227,7 +231,18 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
           setOrbitIsOffset(sceneCtrl.isOrbitOffset());
           setNukeWitnessActive(sceneCtrl.hasActiveNukeWitness());
         }
-        setNukeFlashAlpha((prev) => (prev > 0.01 ? Math.max(0, prev - 0.14) : 0));
+        if (
+          viewModeRef.current === 'weapon' &&
+          autoWeaponCamRef.current &&
+          !snap.followedProjectileId &&
+          !sceneCtrl?.hasActiveNukeWitness()
+        ) {
+          autoWeaponCamRef.current = false;
+          sceneCtrl?.setViewMode('orbit');
+          viewModeRef.current = 'orbit';
+          setViewMode('orbit');
+        }
+        setNukeFlashAlpha((prev) => (prev > 0.01 ? Math.max(0, prev - 0.16) : 0));
         setSnapshot({
           ...snap,
           player: {
@@ -371,7 +386,8 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     const res = engine.fireNuclearMissile(explicitTargetId);
     if (res.projectile) {
       setNukeMenuOpen(false);
-      // Automatically engage SLBM / Orbital MIRV Nuke-Cam so the player watches boost, re-entry & mushroom cloud!
+      autoWeaponCamRef.current = true;
+      // Automatically engage SLBM / Orbital MIRV Nuke-Cam so the player watches boost, re-entry & detonation!
       switchView('weapon');
     }
   };
@@ -1146,40 +1162,81 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                       {snapshot.landTargets.map((lt) => {
                         const sel = snapshot.selectedLandTargetId === lt.id;
                         return (
-                          <button
+                          <div
                             key={lt.id}
-                            type="button"
-                            className={`sr-tactical-btn ${sel ? 'fire' : ''}`}
-                            style={{
-                              justifyContent: 'space-between',
-                              display: 'flex',
-                              width: '100%',
-                              fontSize: 10,
-                              padding: '5px 8px',
-                            }}
-                            onClick={() => {
-                              engineRef.current?.selectLandTarget(lt.id);
-                              setNukeMenuOpen(false);
-                            }}
+                            style={{ display: 'flex', gap: 4, alignItems: 'center' }}
                           >
-                            <span>
-                              ☢ {lt.name} {lt.destroyed ? '[CRATERED]' : ''}
-                            </span>
-                            <span style={{ color: '#fde047', marginLeft: 6 }}>{lt.kind === 'planet_capital' ? 'PLANET' : lt.kind === 'moon_colony' ? 'MOON' : 'MAINLAND'}</span>
-                          </button>
+                            <button
+                              type="button"
+                              className={`sr-tactical-btn ${sel ? 'fire' : ''}`}
+                              style={{
+                                justifyContent: 'space-between',
+                                display: 'flex',
+                                flex: 1,
+                                fontSize: 10,
+                                padding: '5px 8px',
+                              }}
+                              onClick={() => {
+                                engineRef.current?.selectLandTarget(lt.id);
+                                setNukeMenuOpen(false);
+                              }}
+                            >
+                              <span>
+                                ☢ {lt.name} {lt.destroyed ? '[CRATERED]' : ''}
+                              </span>
+                              <span style={{ color: '#fde047', marginLeft: 6 }}>
+                                {lt.kind === 'planet_capital'
+                                  ? 'PLANET'
+                                  : lt.kind === 'moon_colony'
+                                    ? 'MOON'
+                                    : 'MAINLAND'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="sr-tactical-btn danger"
+                              disabled={
+                                p.nuclearCooldownSec > 0 ||
+                                (!snapshot.sandbox.infiniteAmmo && p.nuclearReserve <= 0)
+                              }
+                              style={{ padding: '5px 7px', fontSize: 9.5, fontWeight: 700 }}
+                              onClick={() => handleLaunchNuke(lt.id)}
+                            >
+                              FIRE
+                            </button>
+                          </div>
                         );
                       })}
-                      <button
-                        type="button"
-                        className={`sr-tactical-btn ${snapshot.selectedLandTargetId === '__FLEET__' ? 'fire' : ''}`}
-                        style={{ width: '100%', fontSize: 10, padding: '5px 8px', textAlign: 'left' }}
-                        onClick={() => {
-                          engineRef.current?.selectLandTarget('__FLEET__');
-                          setNukeMenuOpen(false);
-                        }}
-                      >
-                        ⚓ LOCKED FLEET / WARSHIP FORMATION
-                      </button>
+                      <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          className={`sr-tactical-btn ${snapshot.selectedLandTargetId === '__FLEET__' ? 'fire' : ''}`}
+                          style={{
+                            flex: 1,
+                            fontSize: 10,
+                            padding: '5px 8px',
+                            textAlign: 'left',
+                          }}
+                          onClick={() => {
+                            engineRef.current?.selectLandTarget('__FLEET__');
+                            setNukeMenuOpen(false);
+                          }}
+                        >
+                          ⚓ LOCKED FLEET / WARSHIP FORMATION
+                        </button>
+                        <button
+                          type="button"
+                          className="sr-tactical-btn danger"
+                          disabled={
+                            p.nuclearCooldownSec > 0 ||
+                            (!snapshot.sandbox.infiniteAmmo && p.nuclearReserve <= 0)
+                          }
+                          style={{ padding: '5px 7px', fontSize: 9.5, fontWeight: 700 }}
+                          onClick={() => handleLaunchNuke('__FLEET__')}
+                        >
+                          FIRE
+                        </button>
+                      </div>
                     </div>
                   )}
 

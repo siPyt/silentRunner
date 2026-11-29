@@ -936,6 +936,10 @@ export class OceanEnvironment {
     }
   }
 
+  setMainlandVisible(visible: boolean): void {
+    this.mainlandGroup.visible = visible;
+  }
+
   spawnMainlandNuclearCrater(pos: Vec3): void {
     for (const cluster of this.cityClusters) {
       if (cluster.center.distanceTo(new THREE.Vector3(pos.x, pos.y, pos.z)) < 550) {

@@ -72,15 +72,19 @@ export function stepWorldVesselsAi(params: {
     );
 
     // Check if enemy vessel detects the player submarine / stealth cruiser:
-    // While Phase-Cloaked (or submerged Silent Running), NO ONE can detect or target you!
-    // The moment you fire weapons, you de-cloak and enemies can lock & return fire!
-    const playerStealthed =
-      player.cloaked ||
-      (!isSpaceDomain && player.silentRunning && !player.cavitating && player.depthMeters >= 10);
+    // - Space Mode: Phase-Cloak (`player.cloaked`) makes hull optically & gravimetrically undetectable.
+    // - Naval Mode: MHD Caterpillar Drive (`player.caterpillarDrive`) eliminates screw cavitation & drops
+    //   signature into ambient sea noise so NO enemy passive/active sonar can detect or target you!
+    // The moment you open weapon shutters/tubes to fire, stealth drops and enemies lock & return fire!
+    const playerStealthed = isSpaceDomain
+      ? player.cloaked
+      : player.caterpillarDrive ||
+        (player.silentRunning && !player.cavitating && player.depthMeters >= 10);
 
     const playerVisualExposed = isSpaceDomain
       ? !player.cloaked && distToPlayer < 4600
-      : player.depthMeters < 10 || (player.periscopeRaised && distToPlayer < 1600);
+      : !player.caterpillarDrive &&
+        (player.depthMeters < 10 || (player.periscopeRaised && distToPlayer < 1600));
     const acousticDetectionRange =
       (player.radiatedNoiseDb - 76) * 58 * (crossLayer ? 0.45 : 1.0);
     const sensesPlayer =

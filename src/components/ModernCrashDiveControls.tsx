@@ -406,12 +406,14 @@ interface ModernTelegraphProps {
   throttle: ThrottleSetting;
   speedKnots: number;
   silentRunning: boolean;
+  caterpillarDrive?: boolean;
   cloaked?: boolean;
   cloakEnergyPct?: number;
   cloakCooldownSec?: number;
   cavitating: boolean;
   onSelectThrottle: (t: ThrottleSetting) => void;
   onToggleSilent: () => void;
+  onToggleCaterpillar?: () => void;
   onToggleCloak?: () => void;
 }
 
@@ -429,13 +431,16 @@ export const ModernTelegraphThrottle: React.FC<ModernTelegraphProps> = ({
   throttle,
   speedKnots,
   silentRunning,
+  caterpillarDrive = false,
   cloaked = false,
   cloakCooldownSec = 0,
   cavitating,
   onSelectThrottle,
   onToggleSilent,
+  onToggleCaterpillar,
   onToggleCloak,
 }) => {
+  const stealthActive = isSpace ? cloaked : caterpillarDrive || silentRunning;
   return (
     <div
       className="sr-hud-panel sr-pointer-auto"
@@ -475,23 +480,39 @@ export const ModernTelegraphThrottle: React.FC<ModernTelegraphProps> = ({
 
       <button
         type="button"
-        className={`sr-tactical-btn ${cloaked || silentRunning ? 'active' : cloakCooldownSec > 0 ? 'danger' : ''}`}
-        disabled={!cloaked && !silentRunning && cloakCooldownSec > 0}
+        title={
+          isSpace
+            ? 'Engage Active Phase-Cloak (Undetectable until weapons fire)'
+            : 'Engage Magnetohydrodynamic Caterpillar Drive — Silent Tunnel Thrusters (Undetectable until weapons fire)'
+        }
+        className={`sr-tactical-btn ${stealthActive ? 'active' : cloakCooldownSec > 0 ? 'danger' : ''}`}
+        disabled={!stealthActive && cloakCooldownSec > 0}
         style={{
           width: 68,
           padding: '4px 4px',
           fontSize: 9,
           marginTop: 2,
-          borderColor:
-            cloaked || silentRunning ? '#00e5ff' : cloakCooldownSec > 0 ? '#f59e0b' : undefined,
+          borderColor: stealthActive
+            ? '#00e5ff'
+            : cloakCooldownSec > 0
+              ? '#f59e0b'
+              : undefined,
         }}
-        onClick={onToggleCloak ?? onToggleSilent}
+        onClick={
+          isSpace
+            ? (onToggleCloak ?? onToggleSilent)
+            : (onToggleCaterpillar ?? onToggleSilent)
+        }
       >
-        {cloaked || silentRunning
-          ? 'CLOAK ON'
+        {stealthActive
+          ? isSpace
+            ? 'CLOAK ON'
+            : 'CAT MHD ON'
           : cloakCooldownSec > 0
             ? `WAIT ${cloakCooldownSec.toFixed(1)}s`
-            : 'CLOAK [K]'}
+            : isSpace
+              ? 'CLOAK [K]'
+              : 'CAT MHD [K]'}
       </button>
     </div>
   );

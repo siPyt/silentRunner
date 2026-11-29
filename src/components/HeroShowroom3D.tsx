@@ -222,10 +222,14 @@ export const HeroShowroom3D: React.FC<HeroShowroom3DProps> = ({
           Math.PI,
           Math.sin(elapsedSec * 0.95) * 0.04,
         );
-        rig.propeller.rotation.z += dt * 14.0;
+        if (!cloakRef.current) {
+          rig.propeller.rotation.z += dt * 14.0;
+        }
         rig.periscopeMast.position.y = 4.6;
         if (rig.surfaceWakeMesh) {
-          (rig.surfaceWakeMesh.material as THREE.MeshBasicMaterial).opacity = 0.48;
+          (rig.surfaceWakeMesh.material as THREE.MeshBasicMaterial).opacity = cloakRef.current
+            ? 0.14
+            : 0.48;
         }
 
         const camY = Math.max(waveCenter + 2.4, Math.sin(pitch) * dist + 1.5);
@@ -333,14 +337,24 @@ export const HeroShowroom3D: React.FC<HeroShowroom3DProps> = ({
             {cloakPreview ? 'PHASE-CLOAK ACTIVE' : 'TEST PHASE-CLOAK'}
           </button>
         ) : (
-          <button
-            type="button"
-            className="sr-tactical-btn active"
-            style={{ pointerEvents: 'auto', padding: '6px 12px', fontSize: 11 }}
-            onClick={() => setWeatherIdx((i) => (i + 1) % WEATHER_CYCLE.length)}
-          >
-            SEA STATE: {weatherLabel}
-          </button>
+          <div style={{ display: 'flex', gap: 6, pointerEvents: 'auto' }}>
+            <button
+              type="button"
+              className={`sr-tactical-btn ${cloakPreview ? 'fire' : 'active'}`}
+              style={{ padding: '6px 11px', fontSize: 11 }}
+              onClick={() => setCloakPreview((v) => !v)}
+            >
+              {cloakPreview ? '🔇 CATERPILLAR MHD ON' : 'TEST CATERPILLAR MHD'}
+            </button>
+            <button
+              type="button"
+              className="sr-tactical-btn active"
+              style={{ padding: '6px 12px', fontSize: 11 }}
+              onClick={() => setWeatherIdx((i) => (i + 1) % WEATHER_CYCLE.length)}
+            >
+              SEA STATE: {weatherLabel}
+            </button>
+          </div>
         )}
       </div>
     </div>

@@ -831,14 +831,17 @@ export class GameWorldEngine {
     let resolvedId: string | null = null;
 
     if (chosenId === '__FLEET__') {
-      const fleetShip = this.resolveActiveOrNearestTarget();
+      const fleetShip =
+        this.resolveActiveOrNearestTarget() ??
+        this.state.vessels.find((v) => !v.destroyed) ??
+        null;
       if (fleetShip) {
         targetPos = {
           x: fleetShip.position.x,
           y: -fleetShip.depthMeters,
           z: fleetShip.position.z,
         };
-        targetLabel = fleetShip.classified ? fleetShip.name : 'Naval Task Group';
+        targetLabel = fleetShip.classified ? fleetShip.name : 'Hostile Task Group';
         resolvedId = fleetShip.id;
       }
     } else {
@@ -847,9 +850,10 @@ export class GameWorldEngine {
         this.state.landTargets.find((lt) => !lt.destroyed) ??
         this.state.landTargets[0];
       if (land) {
-        // Enforce Close-Approach EAM Launch Basket when executing a Classified Nuclear Strike Order!
+        // Enforce Close-Approach EAM Launch Basket ONLY when executing an active Classified Nuclear Order (outside Sandbox)
         const order = this.state.activeOrder;
         if (
+          this.state.mode !== 'sandbox' &&
           order &&
           !order.completed &&
           order.kind === 'nuke_city_close' &&
@@ -858,7 +862,7 @@ export class GameWorldEngine {
         ) {
           const distToCity = horizontalDistanceMeters(this.state.player.position, land.position);
           if (distToCity > order.maxLaunchRangeMeters) {
-            const msg = `EAM LAUNCH BASKET INTERLOCK: Advance within ${(order.maxLaunchRangeMeters / 1000).toFixed(1)} km of ${land.name} (currently ${(distToCity / 1000).toFixed(2)} km) to penetrate ABM defenses!`;
+            const msg = `EAM LAUNCH BASKET INTERLOCK: Advance within ${(order.maxLaunchRangeMeters / 1000).toFixed(1)} km of ${land.name} (currently ${(distToCity / 1000).toFixed(2)} km) to bypass ABM defenses!`;
             this.pushEvent({
               type: 'radio_message',
               message: msg,
@@ -1257,9 +1261,16 @@ export class GameWorldEngine {
     }
 
     if (kind === 'nuke_city_close') {
-      const candidates = this.state.landTargets.filter((lt) => !lt.destroyed);
-      const city = candidates[(seq - 1) % candidates.length] ?? this.state.landTargets[0]!;
-      const basketMeters = 2650;
+      const moonOrCityCandidates = this.state.landTargets.filter(
+        (lt) => !lt.destroyed && (!isSpace || lt.kind === 'moon_colony'),
+      );
+      const fallbackIntact = this.state.landTargets.filter((lt) => !lt.destroyed);
+      const pool = moonOrCityCandidates.length > 0 ? moonOrCityCandidates : fallbackIntact;
+      const city = pool[(seq - 1) % Math.max(1, pool.length)] ?? this.state.landTargets[0]!;
+      const rng = Math.round(horizontalDistanceMeters(this.state.player.position, city.position));
+      const basketMeters = isSpace
+        ? Math.min(2650, Math.max(1650, Math.round(rng * 0.82)))
+        : 2650;
 
       // Ensure player has at least 1 nuclear warhead to execute the EAM!
       if (this.state.player.nuclearReserve <= 0) {
@@ -1272,7 +1283,6 @@ export class GameWorldEngine {
       const guardHdg = computeBearingDeg({ x: guardX, y: 0, z: guardZ }, this.state.player.position);
       this.spawnVesselAt('guided_destroyer', guardX, guardZ, guardHdg, false);
 
-      const rng = Math.round(horizontalDistanceMeters(this.state.player.position, city.position));
       const brg = Math.round(computeBearingDeg(this.state.player.position, city.position));
       this.state.selectedLandTargetId = city.id;
 

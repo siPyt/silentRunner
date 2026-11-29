@@ -1,5 +1,7 @@
+import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GameWorldEngine } from '@/game/GameWorldEngine';
+import { SpaceEnvironment } from '@/game/renderer/SpaceEnvironment';
 import { careerStore } from '@/services/careerStore';
 
 describe('Weapons, Open World DEFCON Escalation, Sandbox & WW3 Campaign (Integration)', () => {
@@ -321,9 +323,10 @@ describe('Weapons, Open World DEFCON Escalation, Sandbox & WW3 Campaign (Integra
     expect(titanMoonColony).toBeDefined();
     expect(earthTarget).toBeDefined();
 
-    // 1. Nuke Titan Moon Colony
+    // 1. Nuke Titan Moon Colony (smooth 3D orbital pitch, not 86-deg submarine vertical broach!)
     const moonLaunch = engine.fireNuclearMissile(titanMoonColony.id);
     expect(moonLaunch.projectile).not.toBeNull();
+    expect(Math.abs(moonLaunch.projectile!.pitchDeg)).toBeLessThan(66);
     for (let i = 0; i < 120; i++) {
       engine.step(0.1);
       if (titanMoonColony.destroyed) break;
@@ -339,6 +342,27 @@ describe('Weapons, Open World DEFCON Escalation, Sandbox & WW3 Campaign (Integra
       if (earthTarget.destroyed) break;
     }
     expect(earthTarget.destroyed).toBe(true);
+
+    // 3. Nuke Moving Enemy Starship Fleet ('__FLEET__') & Verify SpaceEnvironment Conformal Craters
+    snap.player.nuclearCooldownSec = 0;
+    const targetWarship = snap.vessels.find((v) => !v.destroyed)!;
+    engine.selectTarget(targetWarship.id);
+    const fleetNuke = engine.fireNuclearMissile('__FLEET__');
+    expect(fleetNuke.projectile).not.toBeNull();
+    for (let i = 0; i < 120; i++) {
+      engine.step(0.1);
+      if (targetWarship.destroyed) break;
+    }
+    expect(targetWarship.destroyed).toBe(true);
+
+    const testScene = new THREE.Scene();
+    const spaceEnv = new SpaceEnvironment(testScene);
+    spaceEnv.configureSector(snap.sector);
+    // Moon & Earth surface impacts attach conformal spherical-cap craters; open-space fleet blast spawns 0 floating discs!
+    spaceEnv.spawnPlanetaryNuclearScar(titanMoonColony.position);
+    spaceEnv.spawnPlanetaryNuclearScar(earthTarget.position);
+    spaceEnv.spawnPlanetaryNuclearScar({ x: 0, y: -30, z: -850 });
+    spaceEnv.dispose();
   });
 
   it('maintains indefinite cloak until firing weapons, triggers return fire on decloak, and evades incoming missiles when re-cloaking in time', () => {

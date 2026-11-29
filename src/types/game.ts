@@ -6,9 +6,14 @@ export type TheaterDomain = 'naval' | 'space';
 
 export type SubmarineClassId = 'virginia' | 'seawolf' | 'astute';
 
-export type GameMode = 'open_world' | 'classified_orders' | 'ww3_mission' | 'sandbox';
+export type GameMode =
+  | 'open_world'
+  | 'real_world'
+  | 'classified_orders'
+  | 'ww3_mission'
+  | 'sandbox';
 
-export type CameraViewMode = 'orbit' | 'periscope' | 'sonar' | 'weapon';
+export type CameraViewMode = 'orbit' | 'periscope' | 'sonar' | 'world_map' | 'weapon';
 
 export type PeriscopeSensorMode = 'optical' | 'flir';
 
@@ -101,6 +106,7 @@ export interface PlayerSubmarineState {
   hullIntegrity: number;
   maxHullIntegrity: number;
   silentRunning: boolean;
+  caterpillarDrive: boolean;
   cloaked: boolean;
   cloakEnergyPct: number;
   cloakCooldownSec: number;
@@ -350,11 +356,40 @@ export interface SandboxSettings {
   timeOfDay: TimeOfDay;
 }
 
+export interface GlobalConvoyContact {
+  id: string;
+  name: string;
+  classification: string;
+  kind: 'convoy' | 'task_force' | 'patrol_sub' | 'tanker_line';
+  faction: 'hostile' | 'neutral_shipping';
+  lat: number;
+  lon: number;
+  headingDeg: number;
+  speedKnots: number;
+  vesselBlueprints: VesselBlueprintId[];
+  intercepted: boolean;
+}
+
+export interface WorldGlobeState {
+  lat: number;
+  lon: number;
+  regionId: string;
+  regionName: string;
+  nearestCoastKm: number;
+  coastalBearingDeg: number;
+  waypointLat: number | null;
+  waypointLon: number | null;
+  waypointLabel: string | null;
+  distanceToWaypointNm: number;
+  globalConvoys: GlobalConvoyContact[];
+}
+
 export interface WorldSnapshot {
   domain: TheaterDomain;
   mode: GameMode;
   missionId?: string;
   sector: TheaterSector;
+  globe: WorldGlobeState;
   elapsedSec: number;
   paused: boolean;
   timeOfDay: TimeOfDay;

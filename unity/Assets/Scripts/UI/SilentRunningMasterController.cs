@@ -273,7 +273,7 @@ namespace SilentRunning.UI
             }
             else
             {
-                _cam.fieldOfView = 52f;
+                _cam.fieldOfView = 44f;
                 if (_flirOn)
                 {
                     _flirOn = false;
@@ -535,7 +535,7 @@ namespace SilentRunning.UI
                 {
                     if (!isSpace && pr.Kind == WeaponKind.Mk48Torpedo)
                         _vfx.SpawnCavitationOrWake(pr.Position, 0.55f, false);
-                    else
+                    else if (!(isSpace && pr.Kind == WeaponKind.TridentNuclearSlbm))
                         _vfx.SpawnRocketExhaust(pr.Position, pr.Kind == WeaponKind.TridentNuclearSlbm);
                 }
             }
@@ -563,25 +563,40 @@ namespace SilentRunning.UI
             else if (_station == CameraStation.WeaponCam)
             {
                 var tracked = _sim.Projectiles.FirstOrDefault(pr => pr.Id == _sim.FollowedProjectileId && !pr.Exploded);
-                if (tracked != null)
+                bool showTracked = tracked != null && (!_nukeWitnessPos.HasValue || tracked.Kind == WeaponKind.TridentNuclearSlbm);
+                if (showTracked)
                 {
                     bool isNuke = tracked.Kind == WeaponKind.TridentNuclearSlbm;
-                    float back = isNuke ? 42f : 16f;
-                    float up = isNuke ? 13f : 4.2f;
-                    float wRad = tracked.HeadingDeg * Mathf.Deg2Rad;
-                    _cam.transform.position = tracked.Position - new Vector3(Mathf.Sin(wRad) * back, -up, Mathf.Cos(wRad) * back);
-                    _cam.transform.LookAt(tracked.Position + new Vector3(Mathf.Sin(wRad) * 40f, 0f, Mathf.Cos(wRad) * 40f));
+                    Quaternion rot = Quaternion.Euler(tracked.PitchDeg, tracked.HeadingDeg, 0f);
+                    Vector3 fwd = rot * Vector3.forward;
+                    Vector3 right = rot * Vector3.right;
+                    float back = isNuke ? 32f : 16f;
+                    float side = isNuke ? 6.5f : 2.2f;
+                    float up = isNuke ? 7.5f : 4.0f;
+                    _cam.transform.position = tracked.Position - fwd * back + right * side + Vector3.up * up;
+                    _cam.transform.LookAt(tracked.Position + fwd * 60f);
                 }
                 else if (_nukeWitnessPos.HasValue)
                 {
                     Vector3 wp = _nukeWitnessPos.Value;
-                    float pan = (7.0f - _nukeWitnessTimer) * 0.22f;
-                    float dist = _sim.Domain == TheaterDomain.Space ? 720f : 1080f;
-                    _cam.transform.position = wp + new Vector3(Mathf.Sin(pan) * dist, _sim.Domain == TheaterDomain.Space ? 180f : 270f, -Mathf.Cos(pan) * dist);
-                    _cam.transform.LookAt(wp + Vector3.up * (_sim.Domain == TheaterDomain.Space ? 20f : 230f));
+                    if (_sim.Domain == TheaterDomain.Space)
+                    {
+                        Vector3 outDir = (p.Position - wp).sqrMagnitude > 1f ? (p.Position - wp).normalized : Vector3.back;
+                        float panDeg = (3.5f - _nukeWitnessTimer) * 4.5f;
+                        outDir = Quaternion.Euler(0f, panDeg, 0f) * outDir;
+                        _cam.transform.position = wp + outDir * 540f + Vector3.up * 65f;
+                        _cam.transform.LookAt(wp);
+                    }
+                    else
+                    {
+                        float pan = (7.0f - _nukeWitnessTimer) * 0.22f;
+                        _cam.transform.position = wp + new Vector3(Mathf.Sin(pan) * 1040f, 270f, -Mathf.Cos(pan) * 1040f);
+                        _cam.transform.LookAt(wp + Vector3.up * 230f);
+                    }
                 }
                 else
                 {
+                    SwitchStation(CameraStation.BridgeOrbit);
                     PositionOrbitCamera(p);
                 }
             }

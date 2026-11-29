@@ -581,17 +581,28 @@ namespace SilentRunning.Rendering
                 }
             }
 
-            // Molten Incandescent Nuclear Crater Scar
+            if (_currentDomain == TheaterDomain.Space)
+            {
+                // Only place a spherical magma scar when hitting near a Moon/Planet surface (never in empty fleet space!)
+                if (worldPos.magnitude < 950f) return;
+                var sphereScar = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                sphereScar.name = "MoltenPlanetaryScar";
+                Destroy(sphereScar.GetComponent<Collider>());
+                sphereScar.transform.SetParent(parent, false);
+                sphereScar.transform.position = worldPos;
+                sphereScar.transform.LookAt(Vector3.zero);
+                sphereScar.transform.localScale = new Vector3(92f, 92f, 18f);
+                sphereScar.GetComponent<Renderer>().sharedMaterial =
+                    PbrMaterialVault.GetEmissiveUnlit("molten_crater_magma", new Color(6.5f, 1.8f, 0.35f));
+                return;
+            }
+
+            // Naval Mainland Molten Incandescent Nuclear Crater Scar
             var scar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             scar.name = "MoltenNuclearCrater";
             Destroy(scar.GetComponent<Collider>());
             scar.transform.SetParent(parent, false);
             scar.transform.position = worldPos;
-            if (_currentDomain == TheaterDomain.Space)
-            {
-                scar.transform.LookAt(Vector3.zero);
-                scar.transform.Rotate(90f, 0f, 0f);
-            }
             scar.transform.localScale = new Vector3(280f, 1.5f, 280f);
             scar.GetComponent<Renderer>().sharedMaterial =
                 PbrMaterialVault.GetEmissiveUnlit("molten_crater_magma", new Color(6.5f, 1.8f, 0.35f));

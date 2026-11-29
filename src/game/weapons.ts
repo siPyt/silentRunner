@@ -229,6 +229,14 @@ export function spawnPlayerNuclearMissile(params: {
     y: -player.depthMeters + 4.2,
     z: player.position.z,
   };
+  const horizToTarget = Math.max(
+    1,
+    Math.hypot(targetPos.x - startPos.x, targetPos.z - startPos.z),
+  );
+  const directPitchDeg = (Math.atan2(targetPos.y - startPos.y, horizToTarget) * 180) / Math.PI;
+  const initialPitchDeg = isSpaceDomain
+    ? Math.max(-55, Math.min(65, directPitchDeg + 12))
+    : 86;
 
   return {
     projectile: {
@@ -240,10 +248,10 @@ export function spawnPlayerNuclearMissile(params: {
       targetLabel,
       launchOrigin: { ...startPos },
       position: startPos,
-      velocity: { x: 0, y: 0, z: 0 }, // velocity.x tracks 0..1 ballistic arc progress
+      velocity: { x: 0, y: 0, z: 0 }, // velocity.x tracks 0..1 trajectory progress
       headingDeg: launchBearing,
       commandedHeadingDeg: launchBearing,
-      pitchDeg: 86,
+      pitchDeg: initialPitchDeg,
       speedKnots: isSpaceDomain ? 420 : 52,
       depthMeters: Math.max(0, player.depthMeters - 4.2),
       targetDepthMeters: -targetPos.y,
@@ -375,14 +383,20 @@ export function stepProjectiles(params: {
 
       const origin = proj.launchOrigin ?? prevPos;
       const chordDist = Math.max(
-        220,
+        180,
         Math.hypot(dest.x - origin.x, dest.y - origin.y, dest.z - origin.z),
       );
-      const slbmSpeedMps = isSpaceDomain ? 620 : 520;
-      const nextU = Math.min(1.0, proj.velocity.x + (slbmSpeedMps / chordDist) * dt);
+
+      // In Space Mode, fly a sleek 3D orbital boost-cruise vector (gentle dorsal VLS clearance loft, no Earth-gravity parabola!)
+      const progressRate = isSpaceDomain
+        ? 1 / Math.max(2.4, Math.min(5.0, chordDist / 780))
+        : 520 / chordDist;
+      const nextU = Math.min(1.0, proj.velocity.x + progressRate * dt);
       proj.velocity.x = nextU;
 
-      const arcPeak = Math.min(960, Math.max(320, chordDist * 0.23));
+      const arcPeak = isSpaceDomain
+        ? Math.min(85, chordDist * 0.035)
+        : Math.min(960, Math.max(320, chordDist * 0.23));
       const arcLift = 4 * nextU * (1 - nextU) * arcPeak;
 
       const nextX = origin.x + (dest.x - origin.x) * nextU;
@@ -520,9 +534,12 @@ export function stepProjectiles(params: {
           }
         }
       } else if (proj.targetId === 'player') {
-        const playerCloaked = player.cloaked || (!isSpaceDomain && player.silentRunning);
-        if (playerCloaked) {
-          // Player re-engaged Cloak in time! Enemy missile/torpedo loses guidance lock & veers harmlessly away!
+        const playerStealthed = isSpaceDomain
+          ? player.cloaked
+          : player.caterpillarDrive || player.silentRunning;
+        if (playerStealthed) {
+          // Player re-engaged Phase-Cloak (Space) or MHD Caterpillar Drive (Naval) in time!
+          // Incoming missile/torpedo loses sensor/sonar guidance lock & veers harmlessly away!
           proj.targetId = null;
           proj.seekerActive = false;
           proj.commandedHeadingDeg = normalizeHeading(proj.headingDeg + 28);
@@ -535,7 +552,7 @@ export function stepProjectiles(params: {
             position: { ...proj.position },
             message: isSpaceDomain
               ? '⚡ PHASE-CLOAK EVASION! Incoming hostile missile lost sensor lock and veered wide!'
-              : '⚡ STEALTH CLOAK EVASION! Incoming hostile torpedo lost acoustic lock and veered off!',
+              : '🔇 CATERPILLAR MHD EVASION! Incoming hostile torpedo lost acoustic sonar lock and veered wide!',
             severity: 'success',
           });
         } else {
@@ -739,8 +756,11 @@ export function stepProjectiles(params: {
         }
       }
     } else {
-      // Enemy torpedo/missile vs Player: if player cloaked in time, hostile weapons CANNOT hit!
-      if (player.cloaked || (!isSpaceDomain && player.silentRunning)) continue;
+      // Enemy torpedo/missile vs Player: if player re-engaged Phase-Cloak (Space) or MHD Caterpillar Drive (Naval) in time, hostile weapons CANNOT hit!
+      const playerStealthed = isSpaceDomain
+        ? player.cloaked
+        : player.caterpillarDrive || player.silentRunning;
+      if (playerStealthed) continue;
       const pCenter: Vec3 = { x: player.position.x, y: -player.depthMeters, z: player.position.z };
       const closest = closestPointOnSegment(prevPos, proj.position, pCenter);
       const horizDist = Math.hypot(closest.x - pCenter.x, closest.z - pCenter.z);

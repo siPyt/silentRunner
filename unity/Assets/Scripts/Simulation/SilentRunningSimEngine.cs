@@ -573,11 +573,13 @@ namespace SilentRunning.Simulation
                         continue;
                     }
 
-                    float chord = Mathf.Max(220f, Vector3.Distance(p.LaunchOrigin, p.TargetPosition));
-                    float slbmMps = isSpace ? 640f : 520f;
-                    p.BallisticProgress = Mathf.Min(1f, p.BallisticProgress + (slbmMps / chord) * dt);
+                    float chord = Mathf.Max(180f, Vector3.Distance(p.LaunchOrigin, p.TargetPosition));
+                    float progressRate = isSpace
+                        ? 1f / Mathf.Clamp(chord / 780f, 2.4f, 5.0f)
+                        : 520f / chord;
+                    p.BallisticProgress = Mathf.Min(1f, p.BallisticProgress + progressRate * dt);
 
-                    float arcPeak = Mathf.Clamp(chord * 0.23f, 320f, 940f);
+                    float arcPeak = isSpace ? Mathf.Min(85f, chord * 0.035f) : Mathf.Clamp(chord * 0.23f, 320f, 940f);
                     float lift = 4f * p.BallisticProgress * (1f - p.BallisticProgress) * arcPeak;
                     Vector3 nextPos = Vector3.Lerp(p.LaunchOrigin, p.TargetPosition, p.BallisticProgress) + Vector3.up * lift;
 

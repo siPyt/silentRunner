@@ -41,6 +41,12 @@ export class SpaceEnvironment {
   private rotatingPlanet: THREE.Object3D | null = null;
   private rotatingClouds: THREE.Object3D | null = null;
   private orbitalStations: THREE.Object3D[] = [];
+  private celestialBodies: Array<{
+    mesh: THREE.Object3D;
+    worldCenter: THREE.Vector3;
+    radius: number;
+  }> = [];
+  private impactedBodyKeys = new Set<string>();
   private asteroidInstanced: THREE.InstancedMesh;
   private spaceDust: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
   public readonly sunLight: THREE.DirectionalLight;
@@ -428,6 +434,8 @@ export class SpaceEnvironment {
       this.planetGroup.remove(this.planetGroup.children[0]!);
     }
     this.orbitalStations = [];
+    this.celestialBodies = [];
+    this.impactedBodyKeys.clear();
     this.rotatingPlanet = null;
     this.rotatingClouds = null;
 
@@ -465,6 +473,11 @@ export class SpaceEnvironment {
     planetMesh.rotation.z = 0.18;
     this.planetGroup.add(planetMesh);
     this.rotatingPlanet = planetMesh;
+    this.celestialBodies.push({
+      mesh: planetMesh,
+      worldCenter: planetCenter.clone(),
+      radius: planetRadius,
+    });
 
     if (pv.planetName === 'Earth') {
       const cloudsTex = loadCachedTexture('/textures/planets/earth_clouds_1024.png');
@@ -654,6 +667,11 @@ export class SpaceEnvironment {
       });
       const moonMesh = new THREE.Mesh(new THREE.SphereGeometry(mRadius, 48, 36), moonMat);
       moonHolder.add(moonMesh);
+      this.celestialBodies.push({
+        mesh: moonMesh,
+        worldCenter: new THREE.Vector3(mx, my, mz),
+        radius: mRadius,
+      });
 
       // Gritty Skeletal Titanium Centrifuge Orbital Spacedock
       const station = new THREE.Group();
@@ -689,44 +707,111 @@ export class SpaceEnvironment {
       const remoteEarth = this.createEarthTerminatorMesh(240);
       remoteEarth.position.copy(earthCenter);
       this.planetGroup.add(remoteEarth);
+      this.celestialBodies.push({
+        mesh: remoteEarth,
+        worldCenter: earthCenter.clone(),
+        radius: 240,
+      });
     }
   }
 
+  /**
+   * Projects a conformal 3D spherical-cap thermonuclear magma crater & radial ejecta scar
+   * directly onto the impacted Moon, Planet, or Earth sphere (rotates with the planet,
+   * never overhangs small moons, and never spawns floating discs in empty fleet space!).
+   */
   spawnPlanetaryNuclearScar(pos: Vec3): void {
-    const scarGroup = new THREE.Group();
-    scarGroup.position.set(pos.x, pos.y, pos.z);
-    scarGroup.lookAt(0, 0, 0);
+    const hitVec = new THREE.Vector3(pos.x, pos.y, pos.z);
+    let bestBody: { mesh: THREE.Object3D; worldCenter: THREE.Vector3; radius: number } | null = null;
+    let bestSurfaceGap = Infinity;
 
-    const moltenHeart = new THREE.Mesh(
-      new THREE.CircleGeometry(68, 36),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
-    );
-    const lavaMantle = new THREE.Mesh(
-      new THREE.RingGeometry(60, 150, 44),
-      new THREE.MeshBasicMaterial({
-        color: 0xf97316,
-        transparent: true,
-        opacity: 0.94,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
-    lavaMantle.position.z = 1.2;
+    for (const body of this.celestialBodies) {
+      const distFromCenter = hitVec.distanceTo(body.worldCenter);
+      const gap = Math.abs(distFromCenter - body.radius);
+      if (distFromCenter <= body.radius * 1.45 && gap < bestSurfaceGap) {
+        bestSurfaceGap = gap;
+        bestBody = body;
+      }
+    }
 
-    const scorchOuter = new THREE.Mesh(
-      new THREE.RingGeometry(140, 240, 44),
-      new THREE.MeshBasicMaterial({
-        color: 0xdc2626,
-        transparent: true,
-        opacity: 0.58,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-      }),
-    );
-    scorchOuter.position.z = 2.0;
+    // Do NOT spawn a planetary crater disc in empty vacuum when nuking a starship fleet!
+    if (!bestBody) return;
 
-    scarGroup.add(moltenHeart, lavaMantle, scorchOuter);
-    this.planetGroup.add(scarGroup);
+    const dedupeKey = `${Math.round(pos.x * 0.05)}_${Math.round(pos.y * 0.05)}_${Math.round(pos.z * 0.05)}`;
+    if (this.impactedBodyKeys.has(dedupeKey)) return;
+    this.impactedBodyKeys.add(dedupeKey);
+
+    bestBody.mesh.updateMatrixWorld(true);
+    const localHit = bestBody.mesh.worldToLocal(hitVec.clone());
+    if (localHit.lengthSq() < 1e-4) {
+      localHit.set(0, 0, 1);
+    }
+    const localDir = localHit.normalize();
+
+    // Conformal spherical cap hugging the exact planet/moon curvature (radius * 1.014 clears clouds & prevents Z-fighting)
+    const capAngularRadius = THREE.MathUtils.clamp(0.28, 0.14, bestBody.radius > 500 ? 0.19 : 0.34);
+    const capGeo = new THREE.SphereGeometry(
+      bestBody.radius * 1.014,
+      36,
+      20,
+      0,
+      Math.PI * 2,
+      0,
+      capAngularRadius,
+    );
+
+    const scarMat = new THREE.ShaderMaterial({
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      uniforms: {
+        uMaxTheta: { value: capAngularRadius },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vLocalPos;
+        void main() {
+          vLocalPos = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uMaxTheta;
+        varying vec3 vLocalPos;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+
+        void main() {
+          // SphereGeometry cap pole is +Y (0, 1, 0)
+          float theta = acos(clamp(vLocalPos.y, -1.0, 1.0));
+          float r = clamp(theta / max(0.001, uMaxTheta), 0.0, 1.0);
+          if (r > 1.0) discard;
+
+          float angle = atan(vLocalPos.z, vLocalPos.x);
+          float rays = 0.55 + 0.45 * sin(angle * 11.0 + r * 8.0) * cos(angle * 7.0 - r * 5.0);
+          float core = exp(-r * r * 18.0);
+          float calderaRim = exp(-pow((r - 0.34) * 7.5, 2.0));
+          float ejecta = exp(-r * 3.2) * rays * 0.65;
+
+          vec3 whiteCore = vec3(2.4, 2.1, 1.7) * core;
+          vec3 moltenRing = vec3(1.8, 0.58, 0.08) * (calderaRim * 0.95 + ejecta);
+          vec3 darkScorch = vec3(0.75, 0.12, 0.02) * smoothstep(1.0, 0.25, r) * 0.45;
+          float alpha = clamp((core + calderaRim * 0.85 + ejecta * 0.7) * (1.0 - r), 0.0, 0.96);
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(whiteCore + moltenRing + darkScorch, alpha);
+        }
+      `,
+    });
+
+    const capMesh = new THREE.Mesh(capGeo, scarMat);
+    // Rotate cap's +Y pole onto localDir
+    capMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), localDir);
+    bestBody.mesh.add(capMesh);
   }
 
   update(

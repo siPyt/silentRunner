@@ -648,9 +648,10 @@ export class EffectsManager {
       this.spawnRing({ x: pos.x, y: pos.y + 230, z: pos.z }, '#f8fafc', 720, 6.5);
       this.spawnRing({ x: pos.x, y: pos.y + 430, z: pos.z }, '#e2e8f0', 960, 8.0);
     } else {
-      // Space Planetary / Moon Orbital Plasma Ejecta Plume & Antimatter Nova Cloud
-      for (let c = 0; c < 14; c++) {
-        const ang = (c / 14) * Math.PI * 2;
+      // Space Planetary / Moon / Fleet Antimatter Nova Sphere & Radial Plasma Ejecta!
+      for (let c = 0; c < 18; c++) {
+        const theta = (c / 18) * Math.PI * 2;
+        const phi = ((c % 5) - 2) * 0.35;
         const novaMat = this.createPuffMaterial(4.0, 0.96);
         const nova = new THREE.Mesh(this.sharedQuadGeo, novaMat);
         nova.position.set(pos.x, pos.y, pos.z);
@@ -659,24 +660,59 @@ export class EffectsManager {
           mesh: nova,
           kind: 'fireball',
           velocity: new THREE.Vector3(
-            Math.cos(ang) * 28,
-            (Math.random() - 0.3) * 26,
-            Math.sin(ang) * 28 + 14,
+            Math.cos(theta) * Math.cos(phi) * 34,
+            Math.sin(phi) * 34,
+            Math.sin(theta) * Math.cos(phi) * 34 + 12,
           ),
           age: 0,
-          maxAge: 16.0,
-          startScale: 80,
-          endScale: 440,
+          maxAge: 8.5,
+          startScale: 42,
+          endScale: 260,
           aspectY: 1.0,
-          spinSpeed: (Math.random() - 0.5) * 0.6,
+          spinSpeed: (Math.random() - 0.5) * 0.7,
           rotationZ: Math.random() * Math.PI * 2,
         });
       }
+
+      // Orient space shockwave rings perpendicular to the radial direction toward origin (tangent to Moon/Planet face!)
+      const normal = new THREE.Vector3(-pos.x, -pos.y, -pos.z);
+      if (normal.lengthSq() < 1) normal.set(0, 0, 1);
+      normal.normalize();
+      this.spawnOrientedRing(pos, normal, '#fef08a', 420, 4.2);
+      this.spawnOrientedRing(pos, normal, '#fb923c', 290, 5.6);
+      return;
     }
 
-    // Primary Supersonic Blast Wave & Secondary Thermal Shockwave Rings
+    // Naval Ocean Primary Supersonic Blast Wave & Secondary Thermal Shockwave Rings (flat on water surface)
     this.spawnRing({ x: pos.x, y: pos.y + 2, z: pos.z }, '#fef08a', 1450, 5.2);
     this.spawnRing({ x: pos.x, y: pos.y + 6, z: pos.z }, '#fb923c', 980, 7.0);
+  }
+
+  private spawnOrientedRing(
+    pos: Vec3,
+    normal: THREE.Vector3,
+    colorHex: string,
+    maxScale: number,
+    maxAge: number,
+  ): void {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uAgeNorm: { value: 0 },
+        uColor: { value: new THREE.Color(colorHex) },
+      },
+      vertexShader: BILLBOARD_VERT,
+      fragmentShader: SONAR_RING_FRAG,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    // sharedHorizontalGeo has face normal +Y -> rotate +Y onto impact surface normal!
+    const mesh = new THREE.Mesh(this.sharedHorizontalGeo, mat);
+    mesh.position.set(pos.x, pos.y, pos.z).addScaledVector(normal, 4);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+    this.group.add(mesh);
+    this.rings.push({ mesh, age: 0, maxAge, maxScale });
   }
 
   private spawnRing(pos: Vec3, colorHex: string, maxScale: number, maxAge: number): void {

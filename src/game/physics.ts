@@ -76,11 +76,20 @@ export function stepPlayerSubmarinePhysics(
   dt: number,
 ): { crushDamageTaken: number } {
   // 1. Speed & propulsion acceleration
-  sub.targetSpeedKnots = computeTargetSpeedForThrottle(
-    sub.throttle,
-    stats.maxSpeedKnots,
-    sub.silentRunning,
-  );
+  // Note: Traditional Silent Running caps conventional screw RPM to AHEAD 1/3, whereas
+  // Red October-style MHD Caterpillar Drive decouples the main screw and jets water silently
+  // through internal superconducting tunnels up to ~80% flank speed with zero cavitation!
+  if (sub.caterpillarDrive) {
+    const rawTarget = computeTargetSpeedForThrottle(sub.throttle, stats.maxSpeedKnots, false);
+    const mhdMaxSpeed = stats.maxSpeedKnots * 0.82;
+    sub.targetSpeedKnots = Math.max(-stats.maxSpeedKnots * 0.3, Math.min(mhdMaxSpeed, rawTarget));
+  } else {
+    sub.targetSpeedKnots = computeTargetSpeedForThrottle(
+      sub.throttle,
+      stats.maxSpeedKnots,
+      sub.silentRunning,
+    );
+  }
   const accelRate = sub.targetSpeedKnots > sub.speedKnots ? 2.6 : 3.4;
   const speedDiff = sub.targetSpeedKnots - sub.speedKnots;
   if (Math.abs(speedDiff) <= accelRate * dt) {
@@ -143,18 +152,25 @@ export function stepPlayerSubmarinePhysics(
   sub.position.x += Math.sin(headingRad) * forwardMps * dt;
   sub.position.z -= Math.cos(headingRad) * forwardMps * dt;
 
-  // 5. Indefinite Phase-Cloak / Stealth Emitter (never wears off unless firing weapons!) & Cooldown
+  // 5. Indefinite Space Phase-Cloak / Naval MHD Caterpillar Drive (never wears off unless firing weapons!)
   sub.cloakEnergyPct = 100;
   sub.cloakCooldownSec = Math.max(0, (sub.cloakCooldownSec ?? 0) - dt);
 
   const cavThreshold = getCavitationThresholdKnots(sub.depthMeters, stats.cavitationBonusKnots);
-  sub.cavitating = Math.abs(sub.speedKnots) > cavThreshold;
+  // MHD Caterpillar Drive decouples external propeller blades -> ZERO cavitation bubbles!
+  sub.cavitating = sub.caterpillarDrive ? false : Math.abs(sub.speedKnots) > cavThreshold;
 
-  const machineryQuietBonus = (sub.silentRunning ? -7 : 0) + (sub.cloaked ? -26 : 0);
-  const speedNoise = Math.pow(Math.abs(sub.speedKnots), 1.32) * 0.68;
+  const machineryQuietBonus =
+    (sub.silentRunning ? -7 : 0) +
+    (sub.caterpillarDrive ? -34 : 0) +
+    (sub.cloaked ? -26 : 0);
+  const speedNoise = sub.caterpillarDrive
+    ? Math.min(3.5, Math.abs(sub.speedKnots) * 0.12)
+    : Math.pow(Math.abs(sub.speedKnots), 1.32) * 0.68;
   const cavitationPenalty = sub.cavitating ? 28 : 0;
-  sub.radiatedNoiseDb = Math.round(
-    stats.baseNoiseDb + machineryQuietBonus + speedNoise + cavitationPenalty,
+  sub.radiatedNoiseDb = Math.max(
+    48,
+    Math.round(stats.baseNoiseDb + machineryQuietBonus + speedNoise + cavitationPenalty),
   );
 
   // 6. Crush Depth Hydrostatic Hull Stress

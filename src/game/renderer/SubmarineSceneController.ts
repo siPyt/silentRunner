@@ -98,7 +98,11 @@ export class SubmarineSceneController {
   private nuclearFlashTimer = 0;
   private cameraShakeTimer = 0;
   private nuclearPointLight: THREE.PointLight;
-  private nukeWitness: { pos: THREE.Vector3; timerSec: number } | null = null;
+  private nukeWitness: {
+    pos: THREE.Vector3;
+    outwardDir: THREE.Vector3;
+    timerSec: number;
+  } | null = null;
   private lastProjectedMarkers: ProjectedVesselMarker[] = [];
 
   private activePointers = new Map<number, { x: number; y: number }>();
@@ -399,9 +403,12 @@ export class SubmarineSceneController {
 
     if (isSpace && this.spaceEnv) {
       this.spaceEnv.configureSector(snapshot.sector);
-    } else if (this.ocean && this.activeTimeOfDay !== snapshot.timeOfDay) {
-      this.activeTimeOfDay = snapshot.timeOfDay;
-      this.ocean.setTimeOfDay(snapshot.timeOfDay);
+    } else if (this.ocean) {
+      if (this.activeTimeOfDay !== snapshot.timeOfDay) {
+        this.activeTimeOfDay = snapshot.timeOfDay;
+        this.ocean.setTimeOfDay(snapshot.timeOfDay);
+      }
+      this.ocean.setMainlandVisible(snapshot.landTargets.length > 0);
     }
 
     // 1. Sync Player Submarine / Space-Sub 3D Rig
@@ -503,7 +510,10 @@ export class SubmarineSceneController {
       sRig.engineLight.color.setHex(plumeHex);
       sRig.engineLight.intensity = p.cloaked ? 0.85 : 2.4 + thrustScale * 4.2;
     } else {
-      this.playerRig.propeller.rotation.z += dt * p.speedKnots * 0.95;
+      // Red October MHD Caterpillar Drive decouples the external 7-blade screw and jets water silently through internal ducts!
+      if (!p.caterpillarDrive) {
+        this.playerRig.propeller.rotation.z += dt * p.speedKnots * 0.95;
+      }
       const targetMastY = p.periscopeRaised ? 5.2 : 1.5;
       this.playerRig.periscopeMast.position.y = THREE.MathUtils.lerp(
         this.playerRig.periscopeMast.position.y,
@@ -511,8 +521,8 @@ export class SubmarineSceneController {
         Math.min(1, dt * 4.5),
       );
 
-      // Volumetric Underwater Bow Searchlight (extinguished in Silent Running or near surface)
-      const subLightsOn = p.depthMeters > 16 && !p.silentRunning;
+      // Volumetric Underwater Bow Searchlight (extinguished in Caterpillar Drive, Silent Running, or near surface)
+      const subLightsOn = p.depthMeters > 16 && !p.silentRunning && !p.caterpillarDrive;
       if (this.playerRig.bowSpotLight) {
         this.playerRig.bowSpotLight.intensity = THREE.MathUtils.lerp(
           this.playerRig.bowSpotLight.intensity,
@@ -640,6 +650,12 @@ export class SubmarineSceneController {
       mesh.rotation.order = 'YXZ';
       mesh.rotation.y = Math.PI - THREE.MathUtils.degToRad(proj.headingDeg);
       mesh.rotation.x = -THREE.MathUtils.degToRad(proj.pitchDeg);
+      for (const child of mesh.children) {
+        const cm = (child as THREE.Mesh).material;
+        if (cm && 'uniforms' in cm && (cm as THREE.ShaderMaterial).uniforms.uTime) {
+          (cm as THREE.ShaderMaterial).uniforms.uTime!.value = snapshot.elapsedSec;
+        }
+      }
     }
 
     for (const [id, mesh] of this.projectileMeshes.entries()) {
@@ -691,7 +707,7 @@ export class SubmarineSceneController {
     if (this.particleTimer >= 0.06 && !snapshot.paused) {
       this.particleTimer = 0;
 
-      if (!isSpace && (Math.abs(p.speedKnots) > 4 || p.cavitating)) {
+      if (!isSpace && !p.caterpillarDrive && (Math.abs(p.speedKnots) > 4 || p.cavitating)) {
         const sternOffset = 20;
         this.effects.spawnCavitationBubble(
           {
@@ -733,7 +749,7 @@ export class SubmarineSceneController {
       for (const proj of snapshot.projectiles) {
         if (!isSpace && proj.weaponType === 'mk48_torpedo') {
           this.effects.spawnCavitationBubble(proj.position, 0.36);
-        } else {
+        } else if (!(isSpace && proj.weaponType === 'trident_nuke')) {
           this.effects.spawnMissileExhaust(proj.position);
         }
       }
@@ -750,13 +766,25 @@ export class SubmarineSceneController {
           } else {
             this.ocean?.spawnMainlandNuclearCrater(ev.position);
           }
-          this.nuclearFlashTimer = 2.8;
-          this.cameraShakeTimer = 3.2;
-          this.nuclearPointLight.position.set(ev.position.x, ev.position.y + 180, ev.position.z);
-          this.nuclearPointLight.intensity = 55;
+          this.nuclearFlashTimer = 1.8;
+          this.cameraShakeTimer = 2.6;
+          const outDir = new THREE.Vector3(
+            p.position.x - ev.position.x,
+            -p.depthMeters - ev.position.y,
+            p.position.z - ev.position.z,
+          );
+          if (outDir.lengthSq() < 1) {
+            outDir.set(0, 0.25, 1);
+          }
+          outDir.normalize();
+          this.nuclearPointLight.position
+            .set(ev.position.x, ev.position.y, ev.position.z)
+            .addScaledVector(outDir, 160);
+          this.nuclearPointLight.intensity = 42;
           this.nukeWitness = {
             pos: new THREE.Vector3(ev.position.x, ev.position.y, ev.position.z),
-            timerSec: 6.5,
+            outwardDir: outDir,
+            timerSec: 5.5,
           };
         } else if (ev.type === 'explosion_hit' || ev.type === 'vessel_sunk') {
           this.effects.spawnExplosion(ev.position, ev.magnitude ?? 1.0);
@@ -768,13 +796,13 @@ export class SubmarineSceneController {
       }
     }
 
-    // Decay nuclear thermal flash & dynamic ground-zero illumination
-    const baseExposure = isSpace ? 1.16 : 1.04;
+    // Decay nuclear thermal flash & dynamic ground-zero illumination (tuned so impact fireball stays crisp!)
+    const baseExposure = isSpace ? 1.18 : 1.06;
     if (this.nuclearFlashTimer > 0) {
       this.nuclearFlashTimer = Math.max(0, this.nuclearFlashTimer - dt);
-      const flashNorm = this.nuclearFlashTimer / 2.8;
-      this.renderer.toneMappingExposure = baseExposure + Math.pow(flashNorm, 2.2) * 2.15;
-      this.nuclearPointLight.intensity = 55 * flashNorm;
+      const flashNorm = this.nuclearFlashTimer / 1.8;
+      this.renderer.toneMappingExposure = baseExposure + Math.pow(flashNorm, 2.4) * 0.92;
+      this.nuclearPointLight.intensity = 42 * flashNorm;
     } else {
       this.renderer.toneMappingExposure = baseExposure;
       this.nuclearPointLight.intensity = 0;
@@ -815,32 +843,52 @@ export class SubmarineSceneController {
       const tracked = snapshot.followedProjectileId
         ? snapshot.projectiles.find((pr) => pr.id === snapshot.followedProjectileId)
         : undefined;
-      if (tracked) {
+      const showTracked =
+        tracked && (!this.nukeWitness || tracked.weaponType === 'trident_nuke');
+      if (showTracked && tracked) {
         const wHdg = THREE.MathUtils.degToRad(tracked.headingDeg);
+        const wPitch = THREE.MathUtils.degToRad(tracked.pitchDeg);
+        const fx = Math.sin(wHdg) * Math.cos(wPitch);
+        const fy = Math.sin(wPitch);
+        const fz = -Math.cos(wHdg) * Math.cos(wPitch);
+        // Right-hand lateral offset so Weapon Cam frames a sleek 3/4 wingman view & never clips through exhaust!
+        const rx = Math.cos(wHdg);
+        const rz = Math.sin(wHdg);
         const isNuke = tracked.weaponType === 'trident_nuke';
-        const backDist = isNuke ? 38 : 15;
-        const liftY = isNuke ? 12 : 3.8;
+        const backDist = isNuke ? 32 : 15;
+        const sideOffset = isNuke ? 6.5 : 2.4;
+        const liftY = isNuke ? 7.5 : 3.6;
         this.camera.position.set(
-          tracked.position.x - Math.sin(wHdg) * backDist,
-          tracked.position.y + liftY,
-          tracked.position.z + Math.cos(wHdg) * backDist,
+          tracked.position.x - fx * backDist + rx * sideOffset,
+          tracked.position.y - fy * backDist + liftY,
+          tracked.position.z - fz * backDist + rz * sideOffset,
         );
         this.camera.lookAt(
-          tracked.position.x + Math.sin(wHdg) * 45,
-          tracked.position.y,
-          tracked.position.z - Math.cos(wHdg) * 45,
+          tracked.position.x + fx * 65,
+          tracked.position.y + fy * 65,
+          tracked.position.z + fz * 65,
         );
       } else if (this.nukeWitness) {
-        // Panoramic Detonation Witness Shot framing the rising Mushroom Cloud / Planetary Fireball!
+        // Planet-Safe Detonation Witness Shot along the clear outward approach vector (never clips inside moons/planets!)
         const wPos = this.nukeWitness.pos;
-        const panAngle = (6.5 - this.nukeWitness.timerSec) * 0.22;
-        const standoff = isSpace ? 720 : 1080;
-        this.camera.position.set(
-          wPos.x + Math.sin(panAngle) * standoff,
-          wPos.y + (isSpace ? 180 : 280),
-          wPos.z + Math.cos(panAngle) * standoff,
-        );
-        this.camera.lookAt(wPos.x, wPos.y + (isSpace ? 20 : 240), wPos.z);
+        const elapsedPan = 5.5 - this.nukeWitness.timerSec;
+        if (isSpace) {
+          const standoffDir = this.nukeWitness.outwardDir
+            .clone()
+            .applyAxisAngle(new THREE.Vector3(0, 1, 0), (elapsedPan - 2.75) * 0.08);
+          this.camera.position.copy(wPos).addScaledVector(standoffDir, 540);
+          this.camera.position.y += 65;
+          this.camera.lookAt(wPos);
+        } else {
+          const panAngle = elapsedPan * 0.2;
+          const standoff = 1040;
+          this.camera.position.set(
+            wPos.x + Math.sin(panAngle) * standoff,
+            wPos.y + 280,
+            wPos.z + Math.cos(panAngle) * standoff,
+          );
+          this.camera.lookAt(wPos.x, wPos.y + 240, wPos.z);
+        }
       } else {
         this.updateOrbitCamera(playerWorldPos, playerHeadingRad);
       }
