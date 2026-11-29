@@ -1,10 +1,11 @@
-import {
-  IonBadge,
-  IonContent,
-  IonPage,
-} from '@ionic/react';
+import { IonBadge, IonContent, IonPage } from '@ionic/react';
 import React, { useEffect, useState } from 'react';
 import type { EngineStartConfig } from '@/game/GameWorldEngine';
+import {
+  SOLAR_SYSTEM_SECTORS,
+  SOLAR_WAR_MISSIONS,
+  SPACE_SUB_METADATA,
+} from '@/game/data/solarSystem';
 import { getEffectiveSubStats, SUBMARINE_BLUEPRINTS } from '@/game/data/submarines';
 import { THEATER_SECTORS, WW3_MISSIONS } from '@/game/data/theatersAndMissions';
 import { careerStore } from '@/services/careerStore';
@@ -13,6 +14,7 @@ import type {
   CareerProfile,
   SubmarineClassId,
   SubmarineUpgrades,
+  TheaterDomain,
 } from '@/types/game';
 
 interface CommandCenterPageProps {
@@ -23,38 +25,111 @@ type HubTab = 'open_world' | 'ww3' | 'sandbox' | 'drydock';
 
 const UPGRADE_TRACKS: Array<{
   key: keyof SubmarineUpgrades;
-  title: string;
+  navalTitle: string;
+  spaceTitle: string;
   effect: string;
   baseCost: number;
 }> = [
   {
     key: 'hullCoatingLevel',
-    title: 'Anechoic Stealth Tiles',
-    effect: '-3.5 dB radiated noise per tier',
+    navalTitle: 'Anechoic Stealth Tiles',
+    spaceTitle: 'Metamaterial Phase-Cloak Skin',
+    effect: '-3.5 dB signature per tier',
     baseCost: 700,
   },
   {
     key: 'propulsorLevel',
-    title: 'Shrouded Pump-Jet Rotor',
-    effect: '+2 kts flank speed & +2.5 kts cavitation margin',
+    navalTitle: 'Shrouded Pump-Jet Rotor',
+    spaceTitle: 'Magnetic Baffled Epstein Drive',
+    effect: '+2 flank speed & +2.5 stealth thrust margin',
     baseCost: 800,
   },
   {
     key: 'sonarArrayLevel',
-    title: 'Conformal Passive Sonar Array',
-    effect: '+5.5 dB passive sonar sensitivity & faster TMA',
+    navalTitle: 'Conformal Passive Sonar Array',
+    spaceTitle: 'Gravimetric & Passive IR Array',
+    effect: '+5.5 dB passive detection & faster TMA lock',
     baseCost: 750,
   },
   {
     key: 'weaponsBayLevel',
-    title: 'Automated Hydraulic Torpedo Rack',
-    effect: '-1.5s tube reload & +2 acoustic decoys',
+    navalTitle: 'Automated Hydraulic Torpedo Rack',
+    spaceTitle: 'Autoloading Quantum Tube Carousel',
+    effect: '-1.5s tube reload & +2 decoys',
     baseCost: 850,
+  },
+];
+
+const SOLAR_ORBIT_NODES: Array<{
+  sectorId: string;
+  planet: string;
+  moonsLabel: string;
+  orbitR: number;
+  angleDeg: number;
+  color: string;
+  size: number;
+  hasRing?: boolean;
+}> = [
+  {
+    sectorId: 'sol_earth_luna',
+    planet: 'EARTH',
+    moonsLabel: 'Luna (Shackleton)',
+    orbitR: 54,
+    angleDeg: -38,
+    color: '#38bdf8',
+    size: 7,
+  },
+  {
+    sectorId: 'sol_mars_moons',
+    planet: 'MARS',
+    moonsLabel: 'Phobos • Deimos',
+    orbitR: 84,
+    angleDeg: 28,
+    color: '#fb923c',
+    size: 6.5,
+  },
+  {
+    sectorId: 'sol_ceres_belt',
+    planet: 'CERES BELT',
+    moonsLabel: 'Vesta Refinery',
+    orbitR: 114,
+    angleDeg: 135,
+    color: '#94a3b8',
+    size: 5.5,
+  },
+  {
+    sectorId: 'sol_jupiter_moons',
+    planet: 'JUPITER',
+    moonsLabel: 'Europa • Ganymede • Io',
+    orbitR: 148,
+    angleDeg: -122,
+    color: '#f59e0b',
+    size: 11,
+  },
+  {
+    sectorId: 'sol_saturn_titan',
+    planet: 'SATURN',
+    moonsLabel: 'Titan • Enceladus',
+    orbitR: 184,
+    angleDeg: 62,
+    color: '#fde047',
+    size: 9.5,
+    hasRing: true,
+  },
+  {
+    sectorId: 'sol_neptune_triton',
+    planet: 'NEPTUNE',
+    moonsLabel: 'Triton Citadel',
+    orbitR: 218,
+    angleDeg: -165,
+    color: '#0ea5e9',
+    size: 8.5,
   },
 ];
 
 export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSortie }) => {
   const [profile, setProfile] = useState<CareerProfile>(() => careerStore.getProfile());
+  const [domain, setDomain] = useState<TheaterDomain>('naval');
   const [activeTab, setActiveTab] = useState<HubTab>('open_world');
   const [selectedTheaterId, setSelectedTheaterId] = useState<string>(THEATER_SECTORS[0]!.id);
 
@@ -63,15 +138,27 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
     return careerStore.subscribe(setProfile);
   }, []);
 
+  const switchDomain = (nextDomain: TheaterDomain) => {
+    setDomain(nextDomain);
+    setSelectedTheaterId(
+      nextDomain === 'space' ? SOLAR_SYSTEM_SECTORS[0]!.id : THEATER_SECTORS[0]!.id,
+    );
+  };
+
   const activeSubBp = SUBMARINE_BLUEPRINTS[profile.selectedSubClass];
+  const spaceSubMeta = SPACE_SUB_METADATA[profile.selectedSubClass];
   const activeUpgrades = profile.upgrades[profile.selectedSubClass];
   const effectiveStats = getEffectiveSubStats(activeSubBp, activeUpgrades);
+
+  const sectors = domain === 'space' ? SOLAR_SYSTEM_SECTORS : THEATER_SECTORS;
+  const missions = domain === 'space' ? SOLAR_WAR_MISSIONS : WW3_MISSIONS;
 
   const launchMode = (
     mode: EngineStartConfig['mode'],
     opts?: { theaterId?: string; missionId?: string },
   ) => {
     onLaunchSortie({
+      domain,
       mode,
       subClassId: profile.selectedSubClass,
       upgrades: profile.upgrades[profile.selectedSubClass],
@@ -84,62 +171,112 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
     <IonPage>
       <IonContent className="sr-hub-content">
         <div className="sr-grid-bg">
-          <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18 }}>
-            {/* Top Hero Command Banner */}
+          <div
+            style={{
+              maxWidth: 1100,
+              margin: '0 auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 16,
+            }}
+          >
+            {/* Top Hero Command Banner + Dual-Theater Naval / Space Mode Switcher */}
             <div
               className="sr-glass-card"
               style={{
-                padding: '18px 20px',
+                padding: '16px 20px',
                 display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: 12,
+                flexDirection: 'column',
+                gap: 14,
               }}
             >
-              <div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <span className="sr-badge-pill">SUBLANT / COMSUBPAC</span>
-                  <span className="sr-mono" style={{ fontSize: 11, color: '#94a3b8' }}>
-                    {platformService.getPlatformLabel()}
-                  </span>
-                </div>
-                <h1 style={{ margin: '8px 0 4px', fontSize: 28, letterSpacing: '0.04em' }}>
-                  SILENT RUNNING
-                </h1>
-                <div style={{ fontSize: 13, color: '#94a3b8' }}>
-                  Modern 3D Nuclear Attack Submarine Combat — Open World Shipping & WW3 Naval Strike
-                </div>
-              </div>
-
               <div
-                className="sr-mono"
                 style={{
                   display: 'flex',
-                  gap: 14,
-                  background: 'rgba(2, 11, 24, 0.78)',
-                  padding: '10px 16px',
-                  borderRadius: 12,
-                  border: '1px solid rgba(0, 229, 255, 0.25)',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
                   flexWrap: 'wrap',
+                  gap: 12,
                 }}
               >
                 <div>
-                  <div style={{ fontSize: 10, color: '#67e8f9' }}>ACTIVE BOAT</div>
-                  <div style={{ fontSize: 14, fontWeight: 700 }}>{activeSubBp.name}</div>
-                </div>
-                <div>
-                  <div style={{ fontSize: 10, color: '#67e8f9' }}>CREDITS</div>
-                  <div style={{ fontSize: 14, fontWeight: 700, color: '#4ade80' }}>
-                    {profile.credits.toLocaleString()} CR
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <span className="sr-badge-pill">
+                      {domain === 'space' ? 'SOLAR STEALTH COMMAND' : 'SUBLANT / COMSUBPAC'}
+                    </span>
+                    <span className="sr-mono" style={{ fontSize: 11, color: '#94a3b8' }}>
+                      {platformService.getPlatformLabel()}
+                    </span>
+                  </div>
+                  <h1 style={{ margin: '6px 0 3px', fontSize: 28, letterSpacing: '0.04em' }}>
+                    SILENT RUNNING
+                  </h1>
+                  <div style={{ fontSize: 13, color: '#94a3b8' }}>
+                    {domain === 'space'
+                      ? 'Solar System Phase-Cloaking Stealth Cruiser — Hunt Moon Colony Convoys & Star-Fleets'
+                      : 'Modern 3D Nuclear Attack Submarine Combat — Open World Shipping & WW3 Naval Strike'}
                   </div>
                 </div>
-                <div>
-                  <div style={{ fontSize: 10, color: '#67e8f9' }}>CAREER TONNAGE</div>
-                  <div style={{ fontSize: 14, fontWeight: 700 }}>
-                    {(profile.totalTonnageSunk / 1000).toFixed(0)}k TONS ({profile.totalShipsSunk})
+
+                <div
+                  className="sr-mono"
+                  style={{
+                    display: 'flex',
+                    gap: 14,
+                    background: 'rgba(2, 11, 24, 0.78)',
+                    padding: '10px 16px',
+                    borderRadius: 12,
+                    border: '1px solid rgba(0, 229, 255, 0.25)',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 10, color: '#67e8f9' }}>ACTIVE VESSEL</div>
+                    <div style={{ fontSize: 14, fontWeight: 700 }}>
+                      {domain === 'space' ? spaceSubMeta.name : activeSubBp.name}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: '#67e8f9' }}>CREDITS</div>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: '#4ade80' }}>
+                      {profile.credits.toLocaleString()} CR
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, color: '#67e8f9' }}>CAREER TONNAGE</div>
+                    <div style={{ fontSize: 14, fontWeight: 700 }}>
+                      {(profile.totalTonnageSunk / 1000).toFixed(0)}k TONS ({profile.totalShipsSunk})
+                    </div>
                   </div>
                 </div>
+              </div>
+
+              {/* Dual-Theater Switcher: Ocean Submarine vs. Solar System Cloaking Space-Sub */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                  gap: 8,
+                  paddingTop: 6,
+                  borderTop: '1px solid rgba(0, 229, 255, 0.16)',
+                }}
+              >
+                <button
+                  type="button"
+                  className={`sr-tactical-btn ${domain === 'naval' ? 'active' : ''}`}
+                  style={{ padding: '11px 14px', fontSize: 12 }}
+                  onClick={() => switchDomain('naval')}
+                >
+                  🌊 EARTH OCEAN SUBMARINE (UNDERWATER)
+                </button>
+                <button
+                  type="button"
+                  className={`sr-tactical-btn ${domain === 'space' ? 'fire' : ''}`}
+                  style={{ padding: '11px 14px', fontSize: 12 }}
+                  onClick={() => switchDomain('space')}
+                >
+                  🪐 SOLAR SYSTEM STEALTH SUB (PHASE-CLOAK)
+                </button>
               </div>
             </div>
 
@@ -155,8 +292,11 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
             >
               {(
                 [
-                  { id: 'open_world', label: 'OPEN WORLD PATROL' },
-                  { id: 'ww3', label: 'WW3 MISSIONS' },
+                  {
+                    id: 'open_world',
+                    label: domain === 'space' ? 'SOLAR SYSTEM MAP' : 'OPEN WORLD PATROL',
+                  },
+                  { id: 'ww3', label: domain === 'space' ? 'SOLAR WAR MISSIONS' : 'WW3 MISSIONS' },
                   { id: 'sandbox', label: 'SANDBOX SPAWNER' },
                   { id: 'drydock', label: 'FLEET DRYDOCK' },
                 ] as const
@@ -173,21 +313,138 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
               ))}
             </div>
 
-            {/* TAB 1: OPEN WORLD CAREER PATROL */}
+            {/* TAB 1: OPEN WORLD PATROL / INTERACTIVE SOLAR SYSTEM COLONY MAP */}
             {activeTab === 'open_world' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div className="sr-glass-card" style={{ padding: 16 }}>
-                  <div className="sr-mono" style={{ fontSize: 12, color: '#67e8f9', marginBottom: 4 }}>
-                    UNRESTRICTED GLOBAL MARITIME HUNT + DEFCON ESCALATION
+                {domain === 'space' && (
+                  <div
+                    className="sr-glass-card"
+                    style={{
+                      padding: 16,
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+                      gap: 18,
+                      alignItems: 'center',
+                    }}
+                  >
+                    {/* Interactive SVG Solar System Orbital Map */}
+                    <div style={{ display: 'flex', justifyContent: 'center' }}>
+                      <svg
+                        viewBox="-245 -245 490 490"
+                        style={{ width: '100%', maxWidth: 380, height: 'auto' }}
+                      >
+                        {/* Inner Mercury/Venus reference rings */}
+                        <circle cx="0" cy="0" r="24" fill="none" stroke="rgba(148,163,184,0.18)" />
+                        <circle cx="0" cy="0" r="38" fill="none" stroke="rgba(148,163,184,0.18)" />
+                        <circle cx="19" cy="-14" r="2.5" fill="#94a3b8" />
+                        <circle cx="-28" cy="25" r="3.5" fill="#fde68a" />
+
+                        {/* Blazing Sun at Center */}
+                        <circle cx="0" cy="0" r="14" fill="#fde047" />
+                        <circle cx="0" cy="0" r="21" fill="rgba(251, 191, 36, 0.25)" />
+
+                        {SOLAR_ORBIT_NODES.map((node) => {
+                          const rad = (node.angleDeg * Math.PI) / 180;
+                          const px = Math.cos(rad) * node.orbitR;
+                          const py = Math.sin(rad) * node.orbitR;
+                          const isSel = selectedTheaterId === node.sectorId;
+                          return (
+                            <g
+                              key={node.sectorId}
+                              style={{ cursor: 'pointer' }}
+                              onClick={() => setSelectedTheaterId(node.sectorId)}
+                            >
+                              <circle
+                                cx="0"
+                                cy="0"
+                                r={node.orbitR}
+                                fill="none"
+                                stroke={
+                                  isSel ? 'rgba(0, 229, 255, 0.55)' : 'rgba(56, 189, 248, 0.16)'
+                                }
+                                strokeDasharray={node.sectorId === 'sol_ceres_belt' ? '3 4' : undefined}
+                              />
+                              {isSel && (
+                                <circle
+                                  cx={px}
+                                  cy={py}
+                                  r={node.size + 7}
+                                  fill="rgba(0, 229, 255, 0.18)"
+                                  stroke="#00e5ff"
+                                  strokeWidth="1.6"
+                                />
+                              )}
+                              {node.hasRing && (
+                                <ellipse
+                                  cx={px}
+                                  cy={py}
+                                  rx={node.size * 1.9}
+                                  ry={node.size * 0.65}
+                                  fill="none"
+                                  stroke="#fef08a"
+                                  strokeWidth="1.8"
+                                  transform={`rotate(-22 ${px} ${py})`}
+                                />
+                              )}
+                              <circle cx={px} cy={py} r={node.size} fill={node.color} />
+                              <text
+                                x={px}
+                                y={py - node.size - 6}
+                                textAnchor="middle"
+                                fill={isSel ? '#ffffff' : '#bae6fd'}
+                                fontSize="10"
+                                fontFamily="monospace"
+                                fontWeight="bold"
+                              >
+                                {node.planet}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </div>
+
+                    {/* Selected Planet & Moon Colonies Briefing Card */}
+                    {(() => {
+                      const activeSec =
+                        SOLAR_SYSTEM_SECTORS.find((s) => s.id === selectedTheaterId) ??
+                        SOLAR_SYSTEM_SECTORS[0]!;
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          <span className="sr-badge-pill">
+                            {activeSec.coordinatesLabel} • PHASE-CLOAK HUNTING GROUND
+                          </span>
+                          <h2 style={{ margin: 0, fontSize: 22 }}>{activeSec.name}</h2>
+                          <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1', lineHeight: 1.55 }}>
+                            {activeSec.description}
+                          </p>
+                          <div className="sr-mono" style={{ fontSize: 11, color: '#67e8f9' }}>
+                            COLONIZED MOONS & ORBITAL ANCHORAGES:
+                          </div>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            {activeSec.planetVisual?.moons.map((mn) => (
+                              <span key={mn.name} className="sr-badge-pill">
+                                🌑 {mn.name}: {mn.colonyName}
+                              </span>
+                            ))}
+                          </div>
+                          <div style={{ marginTop: 6 }}>
+                            <button
+                              type="button"
+                              className="sr-tactical-btn fire"
+                              style={{ padding: '11px 20px', fontSize: 13 }}
+                              onClick={() =>
+                                launchMode('open_world', { theaterId: activeSec.id })
+                              }
+                            >
+                              WARP & DEPLOY CLOAKED PATROL →
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
-                  <p style={{ margin: 0, fontSize: 13, color: '#cbd5e1', lineHeight: 1.5 }}>
-                    Stalk commercial container ships, VLCC supertankers, LNG carriers, luxury
-                    superyachts, and naval patrols across five global choke points. Every vessel you
-                    sink awards salvage credits—and escalates regional alert from{' '}
-                    <strong>DEFCON 5 → DEFCON 1</strong>, dispatching ASW Frigates, Destroyers, and
-                    Hunter-Killer Submarines!
-                  </p>
-                </div>
+                )}
 
                 <div
                   style={{
@@ -196,7 +453,7 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                     gap: 12,
                   }}
                 >
-                  {THEATER_SECTORS.map((sec) => {
+                  {sectors.map((sec) => {
                     const selected = sec.id === selectedTheaterId;
                     return (
                       <div
@@ -239,7 +496,9 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                           }}
                         >
                           <span className="sr-mono" style={{ fontSize: 11, color: '#cbd5e1' }}>
-                            FLOOR {sec.waterDepthMeters}m • LAYER {sec.thermoclineDepthMeters}m
+                            {domain === 'space'
+                              ? `${sec.planetVisual?.moons.length ?? 1} MOON COLONIES`
+                              : `FLOOR ${sec.waterDepthMeters}m • LAYER ${sec.thermoclineDepthMeters}m`}
                           </span>
                           <button
                             type="button"
@@ -260,10 +519,10 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
               </div>
             )}
 
-            {/* TAB 2: WORLD WAR 3 CAMPAIGN MISSIONS */}
+            {/* TAB 2: WW3 / SOLAR WAR CAMPAIGN MISSIONS */}
             {activeTab === 'ww3' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {WW3_MISSIONS.map((m, idx) => {
+                {missions.map((m, idx) => {
                   const completed = profile.completedMissions.includes(m.id);
                   return (
                     <div
@@ -342,24 +601,31 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
             {/* TAB 3: PURE FREE-ROAM SANDBOX */}
             {activeTab === 'sandbox' && (
               <div className="sr-glass-card" style={{ padding: 22 }}>
-                <span className="sr-badge-pill">UNRESTRICTED NAVAL PROVING GROUNDS</span>
+                <span className="sr-badge-pill">
+                  {domain === 'space'
+                    ? 'SATURN RING ORBITAL PROVING GROUNDS'
+                    : 'UNRESTRICTED NAVAL PROVING GROUNDS'}
+                </span>
                 <h2 style={{ margin: '10px 0 8px' }}>
-                  Free-Roam Open Ocean Sandbox — Sink Any Ship On Demand
+                  {domain === 'space'
+                    ? 'Solar System Free-Roam Sandbox — Phase-Cloak & Hunt Any Starship'
+                    : 'Free-Roam Open Ocean Sandbox — Sink Any Ship On Demand'}
                 </h2>
                 <p style={{ color: '#cbd5e1', fontSize: 14, lineHeight: 1.6, maxWidth: 760 }}>
-                  Enter open ocean with infinite Mk-48 ADCAP wire-guided torpedoes, UGM-84
-                  Sub-Harpoons, and Tactical Tomahawks enabled by default. Tap{' '}
-                  <strong>[+ SPAWN SHIPS]</strong> anytime in-game to drop Ultra-Large Container
-                  Ships, VLCC Crude Supertankers, Oligarch Mega-Yachts, Kirov Battlecruisers, Borei
-                  SSBNs, or a full Carrier Strike Group directly off your bow, and switch weather
-                  from Golden Sunset to Raging Arctic Storm!
+                  {domain === 'space'
+                    ? 'Launch into orbit above Saturn, Titan & Enceladus with Active Phase Cloak and infinite Quantum Torpedoes & Nova-9 Cruise Missiles. Tap [+ SPAWN SHIPS] anytime to spawn Interplanetary Cargo Haulers, Helium-3 Supertankers, Centrifuge Luxury Liners, Spinal Railgun Destroyers, or an entire System Fleet Carrier Group!'
+                    : 'Enter open ocean with infinite Mk-48 ADCAP wire-guided torpedoes, UGM-84 Sub-Harpoons, and Tactical Tomahawks enabled by default. Tap [+ SPAWN SHIPS] anytime in-game to drop Container Ships, VLCC Supertankers, Superyachts, Kirov Battlecruisers, or a full Carrier Strike Group directly off your bow!'}
                 </p>
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 16 }}>
                   <button
                     type="button"
                     className="sr-tactical-btn active"
                     style={{ padding: '12px 22px', fontSize: 13 }}
-                    onClick={() => launchMode('sandbox', { theaterId: 'giuk_gap' })}
+                    onClick={() =>
+                      launchMode('sandbox', {
+                        theaterId: domain === 'space' ? 'sol_saturn_titan' : 'giuk_gap',
+                      })
+                    }
                   >
                     ENTER SANDBOX OCEAN RANGE
                   </button>
@@ -367,10 +633,9 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
               </div>
             )}
 
-            {/* TAB 4: SUBMARINE FLEET DRYDOCK & UPGRADES */}
+            {/* TAB 4: SUBMARINE / STEALTH CRUISER DRYDOCK & UPGRADES */}
             {activeTab === 'drydock' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {/* Submarine Class Selector */}
                 <div
                   style={{
                     display: 'grid',
@@ -380,6 +645,7 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                 >
                   {(['virginia', 'astute', 'seawolf'] as SubmarineClassId[]).map((subId) => {
                     const bp = SUBMARINE_BLUEPRINTS[subId];
+                    const sMeta = SPACE_SUB_METADATA[subId];
                     const unlocked = profile.unlockedSubs.includes(subId);
                     const isSelected = profile.selectedSubClass === subId;
                     return (
@@ -398,13 +664,17 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                         <div>
                           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                             <span className="sr-mono" style={{ fontSize: 11, color: '#67e8f9' }}>
-                              {bp.hullCode} • {bp.nation}
+                              {domain === 'space'
+                                ? `${sMeta.hullCode} • ${sMeta.nation}`
+                                : `${bp.hullCode} • ${bp.nation}`}
                             </span>
                             {isSelected && <IonBadge color="success">ACTIVE</IonBadge>}
                           </div>
-                          <h3 style={{ margin: '6px 0 4px', fontSize: 18 }}>{bp.name}</h3>
+                          <h3 style={{ margin: '6px 0 4px', fontSize: 18 }}>
+                            {domain === 'space' ? sMeta.name : bp.name}
+                          </h3>
                           <p style={{ margin: 0, fontSize: 12, color: '#94a3b8', lineHeight: 1.45 }}>
-                            {bp.description}
+                            {domain === 'space' ? sMeta.description : bp.description}
                           </p>
                           <div
                             className="sr-mono"
@@ -417,9 +687,9 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                               gap: 4,
                             }}
                           >
-                            <span>MAX SPD: {bp.maxSpeedKnots} kts</span>
-                            <span>TEST DEP: {bp.testDepthMeters}m</span>
-                            <span>TUBES: {bp.torpedoTubeCount}x 533mm</span>
+                            <span>MAX SPD: {bp.maxSpeedKnots} {domain === 'space' ? 'km/s' : 'kts'}</span>
+                            <span>{domain === 'space' ? 'CLOAK: PHASE' : `TEST DEP: ${bp.testDepthMeters}m`}</span>
+                            <span>TUBES: {bp.torpedoTubeCount}x</span>
                             <span>VLS CELLS: {bp.vlsCellCount}</span>
                           </div>
                         </div>
@@ -450,27 +720,16 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                   })}
                 </div>
 
-                {/* Upgrades for Currently Selected Submarine */}
                 <div className="sr-glass-card" style={{ padding: 16 }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      marginBottom: 12,
-                      flexWrap: 'wrap',
-                      gap: 8,
-                    }}
-                  >
-                    <div>
-                      <div className="sr-mono" style={{ fontSize: 11, color: '#67e8f9' }}>
-                        NAVAL SHIPYARD REFIT — {activeSubBp.name.toUpperCase()}
-                      </div>
-                      <div className="sr-mono" style={{ fontSize: 12, color: '#cbd5e1', marginTop: 2 }}>
-                        EFFECTIVE FLANK: {effectiveStats.maxSpeedKnots} kts • QUIET BASE:{' '}
-                        {effectiveStats.baseNoiseDb.toFixed(1)} dB • RELOAD:{' '}
-                        {effectiveStats.reloadSeconds.toFixed(1)}s
-                      </div>
+                  <div style={{ marginBottom: 12 }}>
+                    <div className="sr-mono" style={{ fontSize: 11, color: '#67e8f9' }}>
+                      SHIPYARD REFIT —{' '}
+                      {(domain === 'space' ? spaceSubMeta.name : activeSubBp.name).toUpperCase()}
+                    </div>
+                    <div className="sr-mono" style={{ fontSize: 12, color: '#cbd5e1', marginTop: 2 }}>
+                      EFFECTIVE FLANK: {effectiveStats.maxSpeedKnots} • BASE SIGNATURE:{' '}
+                      {effectiveStats.baseNoiseDb.toFixed(1)} dB • RELOAD:{' '}
+                      {effectiveStats.reloadSeconds.toFixed(1)}s
                     </div>
                   </div>
 
@@ -500,7 +759,9 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                         >
                           <div>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                              <strong style={{ fontSize: 13 }}>{trk.title}</strong>
+                              <strong style={{ fontSize: 13 }}>
+                                {domain === 'space' ? trk.spaceTitle : trk.navalTitle}
+                              </strong>
                               <span className="sr-mono" style={{ fontSize: 11, color: '#38bdf8' }}>
                                 TIER {lvl}/3
                               </span>

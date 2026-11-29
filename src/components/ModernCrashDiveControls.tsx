@@ -210,6 +210,7 @@ export const InteractiveCompassDial: React.FC<InteractiveCompassProps> = ({
  * Shows Surface (0m), Periscope (18m), VLS Missile Max (55m), Thermocline Layer (~105m), and Crush Zone!
  */
 interface InteractiveDepthLadderProps {
+  isSpace?: boolean;
   depthMeters: number;
   targetDepthMeters: number;
   thermoclineDepthMeters: number;
@@ -219,6 +220,7 @@ interface InteractiveDepthLadderProps {
 }
 
 export const InteractiveDepthLadder: React.FC<InteractiveDepthLadderProps> = ({
+  isSpace = false,
   depthMeters,
   targetDepthMeters,
   thermoclineDepthMeters,
@@ -255,7 +257,7 @@ export const InteractiveDepthLadder: React.FC<InteractiveDepthLadderProps> = ({
       }}
     >
       <div className="sr-mono" style={{ fontSize: 10, color: '#67e8f9', fontWeight: 700 }}>
-        DEP {Math.round(depthMeters)}m
+        {isSpace ? 'ALT' : 'DEP'} {Math.round(depthMeters)}m
       </div>
 
       <div style={{ display: 'flex', gap: 6, alignItems: 'stretch' }}>
@@ -355,7 +357,7 @@ export const InteractiveDepthLadder: React.FC<InteractiveDepthLadderProps> = ({
           />
         </div>
 
-        {/* Quick Modern Depth Presets */}
+        {/* Quick Modern Depth / Orbital Presets */}
         <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 4 }}>
           <button
             type="button"
@@ -363,7 +365,7 @@ export const InteractiveDepthLadder: React.FC<InteractiveDepthLadderProps> = ({
             style={{ padding: '4px 7px', fontSize: 10 }}
             onClick={() => onSetDepth(0)}
           >
-            SURF 0m
+            {isSpace ? 'HIGH ORB' : 'SURF 0m'}
           </button>
           <button
             type="button"
@@ -371,7 +373,7 @@ export const InteractiveDepthLadder: React.FC<InteractiveDepthLadderProps> = ({
             style={{ padding: '4px 7px', fontSize: 10 }}
             onClick={() => onSetDepth(16)}
           >
-            PERI 16m
+            {isSpace ? 'ECLIPTIC' : 'PERI 16m'}
           </button>
           <button
             type="button"
@@ -379,7 +381,7 @@ export const InteractiveDepthLadder: React.FC<InteractiveDepthLadderProps> = ({
             style={{ padding: '4px 7px', fontSize: 10 }}
             onClick={() => onSetDepth(42)}
           >
-            VLS 42m
+            {isSpace ? 'LOW ORB' : 'VLS 42m'}
           </button>
           <button
             type="button"
@@ -387,7 +389,7 @@ export const InteractiveDepthLadder: React.FC<InteractiveDepthLadderProps> = ({
             style={{ padding: '5px 7px', fontSize: 10, fontWeight: 800 }}
             onClick={onCrashDive}
           >
-            CRASH DIVE
+            {isSpace ? 'CLOAK DIVE' : 'CRASH DIVE'}
           </button>
         </div>
       </div>
@@ -400,12 +402,16 @@ export const InteractiveDepthLadder: React.FC<InteractiveDepthLadderProps> = ({
  * Direct one-tap speed notches just like Crash Dive!
  */
 interface ModernTelegraphProps {
+  isSpace?: boolean;
   throttle: ThrottleSetting;
   speedKnots: number;
   silentRunning: boolean;
+  cloaked?: boolean;
+  cloakEnergyPct?: number;
   cavitating: boolean;
   onSelectThrottle: (t: ThrottleSetting) => void;
   onToggleSilent: () => void;
+  onToggleCloak?: () => void;
 }
 
 const TELEGRAPH_RUNGS: Array<{ id: ThrottleSetting; label: string }> = [
@@ -418,12 +424,16 @@ const TELEGRAPH_RUNGS: Array<{ id: ThrottleSetting; label: string }> = [
 ];
 
 export const ModernTelegraphThrottle: React.FC<ModernTelegraphProps> = ({
+  isSpace = false,
   throttle,
   speedKnots,
   silentRunning,
+  cloaked = false,
+  cloakEnergyPct = 100,
   cavitating,
   onSelectThrottle,
   onToggleSilent,
+  onToggleCloak,
 }) => {
   return (
     <div
@@ -444,7 +454,7 @@ export const ModernTelegraphThrottle: React.FC<ModernTelegraphProps> = ({
           color: cavitating ? '#fb923c' : '#67e8f9',
         }}
       >
-        {speedKnots.toFixed(1)} KT {cavitating ? '• CAV!' : ''}
+        {speedKnots.toFixed(1)} {isSpace ? 'KM/S' : 'KT'} {cavitating ? (isSpace ? '• FLARE!' : '• CAV!') : ''}
       </div>
 
       {TELEGRAPH_RUNGS.map((rung) => {
@@ -454,7 +464,7 @@ export const ModernTelegraphThrottle: React.FC<ModernTelegraphProps> = ({
             key={rung.id}
             type="button"
             className={`sr-tactical-btn ${active ? (rung.id === 'FLANK' ? 'fire' : 'active') : ''}`}
-            style={{ width: 62, padding: '3.5px 6px', fontSize: 10 }}
+            style={{ width: 68, padding: '3.5px 6px', fontSize: 10 }}
             onClick={() => onSelectThrottle(rung.id)}
           >
             {rung.label}
@@ -462,20 +472,37 @@ export const ModernTelegraphThrottle: React.FC<ModernTelegraphProps> = ({
         );
       })}
 
-      <button
-        type="button"
-        className={`sr-tactical-btn ${silentRunning ? 'active' : ''}`}
-        style={{
-          width: 62,
-          padding: '4px 4px',
-          fontSize: 9,
-          marginTop: 2,
-          borderColor: silentRunning ? '#22d3ee' : undefined,
-        }}
-        onClick={onToggleSilent}
-      >
-        {silentRunning ? 'QUIET ON' : 'SILENT'}
-      </button>
+      {isSpace && onToggleCloak ? (
+        <button
+          type="button"
+          className={`sr-tactical-btn ${cloaked ? 'active' : ''}`}
+          style={{
+            width: 68,
+            padding: '4px 4px',
+            fontSize: 9,
+            marginTop: 2,
+            borderColor: cloaked ? '#00e5ff' : undefined,
+          }}
+          onClick={onToggleCloak}
+        >
+          {cloaked ? `CLOAK ${Math.round(cloakEnergyPct)}%` : `CLOAK (${Math.round(cloakEnergyPct)}%)`}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={`sr-tactical-btn ${silentRunning ? 'active' : ''}`}
+          style={{
+            width: 68,
+            padding: '4px 4px',
+            fontSize: 9,
+            marginTop: 2,
+            borderColor: silentRunning ? '#22d3ee' : undefined,
+          }}
+          onClick={onToggleSilent}
+        >
+          {silentRunning ? 'QUIET ON' : 'SILENT'}
+        </button>
+      )}
     </div>
   );
 };

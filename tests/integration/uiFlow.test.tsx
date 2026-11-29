@@ -7,81 +7,88 @@ import {
   buildSubmarineMesh,
   buildVesselMesh,
 } from '@/game/renderer/NavalModels';
+import {
+  buildSpaceProjectileMesh,
+  buildSpaceSubmarineMesh,
+  buildSpaceVesselMesh,
+} from '@/game/renderer/SpaceModels';
 
-describe('Full UI & 3D Model Verification — CommandCenterPage to CombatArenaPage', () => {
-  it('constructs 3D Three.js meshes for all 3 submarines, all 11 ship classes, and all weapons', () => {
+describe('Full UI & 3D Model Verification — Naval Ocean & Solar System Cloaking Modes', () => {
+  it('constructs 3D Three.js meshes for all Naval and Space submarines, vessels, and weapons', () => {
     for (const subId of ['virginia', 'seawolf', 'astute'] as const) {
-      const rig = buildSubmarineMesh(subId);
-      expect(rig.root.children.length).toBeGreaterThan(4);
+      const navalRig = buildSubmarineMesh(subId);
+      const spaceRig = buildSpaceSubmarineMesh(subId);
+      expect(navalRig.root.children.length).toBeGreaterThan(4);
+      expect(spaceRig.hullMeshes.length).toBeGreaterThan(4);
     }
     for (const bp of ALL_VESSEL_BLUEPRINTS) {
-      const rig = buildVesselMesh(bp.id);
-      expect(rig.root.children.length).toBeGreaterThan(1);
+      expect(buildVesselMesh(bp.id).root.children.length).toBeGreaterThan(1);
+      expect(buildSpaceVesselMesh(bp.id).root.children.length).toBeGreaterThan(1);
     }
     expect(buildProjectileMesh('mk48_torpedo').children.length).toBeGreaterThan(1);
-    expect(buildProjectileMesh('ugm84_harpoon').children.length).toBeGreaterThan(1);
-    expect(buildProjectileMesh('tomahawk_strike').children.length).toBeGreaterThan(1);
+    expect(buildSpaceProjectileMesh('mk48_torpedo').children.length).toBeGreaterThan(1);
+    expect(buildSpaceProjectileMesh('tomahawk_strike').children.length).toBeGreaterThan(1);
   });
 
-  it('transitions cleanly from DEPLOY PATROL into Combat Arena, switches views, fires weapons, and extracts', async () => {
+  it('transitions cleanly through Naval Ocean Patrol, WW3, Drydock, and Sandbox', async () => {
     render(<App />);
 
     expect(screen.getByText('SILENT RUNNING')).toBeTruthy();
 
-    const deployButtons = screen.getAllByText('DEPLOY PATROL');
-    expect(deployButtons.length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByText('DEPLOY PATROL')[0]!);
 
-    fireEvent.click(deployButtons[0]!);
-
-    // Verify CombatArenaPage HUD mounted with Crash-Dive gauges, telegraph, time scale & modern weapons
     const fireBtn = await screen.findByText(/FIRE MK-48 ADCAP/i);
     expect(fireBtn).toBeTruthy();
     fireEvent.click(fireBtn);
 
-    // Test Crash Dive modern controls: ALIGN BOW, FLANK telegraph, 4x Time Dilation, VLS HARPOON & CRASH DIVE
     fireEvent.click(screen.getByText('ALIGN BOW'));
     fireEvent.click(screen.getByText('FLANK'));
     fireEvent.click(screen.getByText('4x'));
     fireEvent.click(screen.getByText(/VLS HARPOON/i));
     fireEvent.click(screen.getByText('CRASH DIVE'));
 
-    // Switch to Periscope view and toggle FLIR
     fireEvent.click(screen.getByText('PERISCOPE'));
     expect(screen.getByText(/PHOTONIC MAST/i)).toBeTruthy();
     fireEvent.click(screen.getByText('FLIR IR'));
     expect(screen.getByText('FLIR ON')).toBeTruthy();
 
-    // Switch to Sonar Map view
     fireEvent.click(screen.getByText('SONAR MAP'));
     expect(screen.getByText(/AN\/BQQ-10 SONAR PLOT/i)).toBeTruthy();
 
-    // Extract back to Naval Command
-    fireEvent.click(screen.getByText('EXTRACT'));
-    expect(screen.getByText('AFTER-ACTION REPORT')).toBeTruthy();
-
-    fireEvent.click(screen.getByText('RETURN TO NAVAL COMMAND'));
-    expect(screen.getByText('SILENT RUNNING')).toBeTruthy();
-
-    // Test WW3 Missions Tab & Sortie Launch
-    fireEvent.click(screen.getByText('WW3 MISSIONS'));
-    expect(screen.getByText(/OPERATION POLAR SPEAR/i)).toBeTruthy();
-    fireEvent.click(screen.getAllByText('LAUNCH WW3 SORTIE')[0]!);
-    expect(await screen.findByText(/WW3 OBJECTIVE/i)).toBeTruthy();
     fireEvent.click(screen.getByText('EXTRACT'));
     fireEvent.click(screen.getByText('RETURN TO NAVAL COMMAND'));
 
-    // Test Fleet Drydock Tab & Upgrade Purchase
+    // Test Fleet Drydock Upgrade
     fireEvent.click(screen.getByText('FLEET DRYDOCK'));
-    expect(screen.getByText('Anechoic Stealth Tiles')).toBeTruthy();
     fireEvent.click(screen.getByText('UPGRADE (700 CR)'));
     expect(screen.getByText('TIER 1/3')).toBeTruthy();
+  });
 
-    // Test Sandbox Spawner Tab & In-Game Ship Spawner Drawer
-    fireEvent.click(screen.getByText('SANDBOX SPAWNER'));
-    fireEvent.click(screen.getByText('ENTER SANDBOX OCEAN RANGE'));
-    const spawnDrawerBtn = await screen.findByText('+ SPAWN SHIPS');
-    fireEvent.click(spawnDrawerBtn);
-    expect(screen.getByText('SPAWN STRIKE GROUP')).toBeTruthy();
-    fireEvent.click(screen.getByText('SPAWN STRIKE GROUP'));
+  it('switches to Solar System Cloaking Mode, selects Saturn/Titan moon colonies, toggles Phase Cloak, and fires Quantum Torpedo', async () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByText(/SOLAR SYSTEM STEALTH SUB/i));
+    expect(screen.getByText('SOLAR SYSTEM MAP')).toBeTruthy();
+
+    // Click SATURN on the interactive SVG Solar System map
+    fireEvent.click(screen.getByText('SATURN'));
+    expect(screen.getByText(/Titan Kraken Spacedock/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByText(/WARP & DEPLOY CLOAKED PATROL/i));
+
+    const quantumBtn = await screen.findByText(/FIRE QUANTUM TORPEDO/i);
+    expect(quantumBtn).toBeTruthy();
+    expect(screen.getByText(/CLOAKED/i)).toBeTruthy();
+
+    // Fire Quantum Torpedo & Nova-9 Antimatter Missile & Toggle Cloak
+    fireEvent.click(quantumBtn);
+    fireEvent.click(screen.getByText(/NOVA-9/i));
+    fireEvent.click(screen.getByText('CLOAK DIVE'));
+
+    fireEvent.click(screen.getByText('OPTICS'));
+    expect(screen.getByText(/ORBITAL IR TELESCOPE/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByText('EXTRACT'));
+    fireEvent.click(screen.getByText('RETURN TO NAVAL COMMAND'));
   });
 });

@@ -68,8 +68,9 @@ export function spawnPlayerVlsMissile(
   weaponType: 'ugm84_harpoon' | 'tomahawk_strike',
   target: WorldVessel | null,
   infiniteAmmo: boolean,
+  isSpaceDomain = false,
 ): { projectile: ActiveProjectile | null; reason?: string } {
-  if (player.depthMeters > 55) {
+  if (!isSpaceDomain && player.depthMeters > 55) {
     return {
       projectile: null,
       reason: 'Ascend above 55m VLS launch depth to fire missiles',
@@ -78,7 +79,7 @@ export function spawnPlayerVlsMissile(
   if (player.vlsCooldownSec > 0) {
     return { projectile: null, reason: 'VLS cell pressurizing' };
   }
-  if (target && target.category === 'submarine' && target.depthMeters > 10) {
+  if (!isSpaceDomain && target && target.category === 'submarine' && target.depthMeters > 10) {
     return {
       projectile: null,
       reason: 'Anti-ship missiles cannot hit submerged submarines — use Mk-48 Torpedo',
@@ -122,9 +123,9 @@ export function spawnPlayerVlsMissile(
       targetDepthMeters: 0,
       wireIntact: false,
       seekerActive: true,
-      phase: 'underwater_launch',
+      phase: isSpaceDomain ? 'sea_skim' : 'underwater_launch',
       fuelRemainingSec: 75,
-      armingDelaySec: 1.2,
+      armingDelaySec: 1.0,
       damage: weaponType === 'tomahawk_strike' ? 165 : 105,
       exploded: false,
     },

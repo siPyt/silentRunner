@@ -92,10 +92,14 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
 
     let sceneCtrl: SubmarineSceneController | null = null;
     try {
-      sceneCtrl = new SubmarineSceneController(host, (pickedVesselId) => {
-        engine.selectTarget(pickedVesselId);
-        void platformService.impactLight();
-      });
+      sceneCtrl = new SubmarineSceneController(
+        host,
+        startConfig.domain ?? 'naval',
+        (pickedVesselId) => {
+          engine.selectTarget(pickedVesselId);
+          void platformService.impactLight();
+        },
+      );
       sceneCtrlRef.current = sceneCtrl;
     } catch (err) {
       console.error('WebGL initialization fallback:', err);
@@ -134,7 +138,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
       if (
         viewModeRef.current === 'periscope' &&
         sceneCtrl &&
-        snap.player.depthMeters <= 22.5 &&
+        (snap.domain === 'space' || snap.player.depthMeters <= 22.5) &&
         !snap.paused
       ) {
         const scopeBrg = sceneCtrl.getPeriscopeBearingDeg();
@@ -279,7 +283,12 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
           engine.deployDecoy();
           break;
         case 'z':
-          engine.toggleSilentRunning();
+        case 'k':
+          if (engine.getSnapshot().domain === 'space') {
+            engine.toggleCloak();
+          } else {
+            engine.toggleSilentRunning();
+          }
           break;
         case 'tab':
           e.preventDefault();
@@ -321,7 +330,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     const engine = engineRef.current;
     if (!engine) return;
     const snap = engine.getSnapshot();
-    if (snap.player.depthMeters > 55) {
+    if (snap.domain !== 'space' && snap.player.depthMeters > 55) {
       engine.setTargetDepth(42);
     }
     engine.fireVlsMissile(weaponType);
@@ -360,6 +369,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     snapshot?.projectiles.filter(
       (pr) => pr.ownerId === 'player' && pr.weaponType === 'mk48_torpedo' && pr.wireIntact,
     ) ?? [];
+  const isSpace = snapshot?.domain === 'space';
   const belowLayer = snapshot && p ? p.depthMeters > snapshot.thermoclineDepthMeters : false;
 
   return (
@@ -518,8 +528,14 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   <span className="sr-mono" style={{ fontSize: 11, fontWeight: 700, color: '#4ade80' }}>
                     HULL {Math.round((p.hullIntegrity / p.maxHullIntegrity) * 100)}%
                   </span>
-                  <span className="sr-mono" style={{ fontSize: 10, color: belowLayer ? '#38bdf8' : '#cbd5e1' }}>
-                    {belowLayer ? '🛡 BELOW LAYER' : `NOISE ${p.radiatedNoiseDb}dB`}
+                  <span className="sr-mono" style={{ fontSize: 10, color: p.cloaked || belowLayer ? '#38bdf8' : '#cbd5e1' }}>
+                    {isSpace
+                      ? p.cloaked
+                        ? `👻 CLOAKED (${Math.round(p.cloakEnergyPct)}%)`
+                        : `UNCLOAKED (${p.radiatedNoiseDb}dB)`
+                      : belowLayer
+                        ? '🛡 BELOW LAYER'
+                        : `NOISE ${p.radiatedNoiseDb}dB`}
                   </span>
 
                   {/* Crash Dive Time Dilation: 1x / 2x / 4x */}
@@ -654,15 +670,20 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                 />
 
                 <ModernTelegraphThrottle
+                  isSpace={isSpace}
                   throttle={p.throttle}
                   speedKnots={p.speedKnots}
                   silentRunning={p.silentRunning}
+                  cloaked={p.cloaked}
+                  cloakEnergyPct={p.cloakEnergyPct}
                   cavitating={p.cavitating}
                   onSelectThrottle={(th) => engineRef.current?.setThrottle(th)}
                   onToggleSilent={() => engineRef.current?.toggleSilentRunning()}
+                  onToggleCloak={() => engineRef.current?.toggleCloak()}
                 />
 
                 <InteractiveDepthLadder
+                  isSpace={isSpace}
                   depthMeters={p.depthMeters}
                   targetDepthMeters={p.targetDepthMeters}
                   thermoclineDepthMeters={snapshot.thermoclineDepthMeters}
@@ -682,7 +703,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   className={`sr-tactical-btn ${viewMode === 'orbit' ? 'active' : ''}`}
                   onClick={() => switchView('orbit')}
                 >
-                  3D SUB
+                  {isSpace ? '3D SHIP' : '3D SUB'}
                 </button>
                 {viewMode === 'orbit' && orbitIsOffset && (
                   <button
@@ -703,11 +724,11 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                       width: 7,
                       height: 7,
                       borderRadius: '50%',
-                      background: p.depthMeters <= 22 ? '#22c55e' : '#64748b',
+                      background: isSpace || p.depthMeters <= 22 ? '#22c55e' : '#64748b',
                       display: 'inline-block',
                     }}
                   />
-                  PERISCOPE
+                  {isSpace ? 'OPTICS' : 'PERISCOPE'}
                 </button>
                 <button
                   type="button"
@@ -780,7 +801,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   )}
                 </div>
 
-                {/* VLS Cruise Missiles + Sonar Ping + Decoy Row */}
+                {/* VLS Cruise Missiles + Sonar/LIDAR Ping + Decoy Row */}
                 <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                   <button
                     type="button"
@@ -788,7 +809,8 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                     disabled={p.activePingCooldownSec > 0}
                     onClick={() => engineRef.current?.triggerActivePing()}
                   >
-                    PING {p.activePingCooldownSec > 0 ? `${Math.ceil(p.activePingCooldownSec)}s` : ''}
+                    {isSpace ? 'LIDAR' : 'PING'}{' '}
+                    {p.activePingCooldownSec > 0 ? `${Math.ceil(p.activePingCooldownSec)}s` : ''}
                   </button>
 
                   <button
@@ -800,7 +822,8 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                     }
                     onClick={() => engineRef.current?.deployDecoy()}
                   >
-                    DECOY ({snapshot.sandbox.infiniteAmmo ? '∞' : p.decoyReserve})
+                    {isSpace ? 'HOLO-DECOY' : 'DECOY'} (
+                    {snapshot.sandbox.infiniteAmmo ? '∞' : p.decoyReserve})
                   </button>
 
                   <button
@@ -812,7 +835,8 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                     }
                     onClick={() => handleLaunchMissile('ugm84_harpoon')}
                   >
-                    VLS HARPOON ({snapshot.sandbox.infiniteAmmo ? '∞' : p.harpoonReserve})
+                    {isSpace ? 'RAIL-HARPOON' : 'VLS HARPOON'} (
+                    {snapshot.sandbox.infiniteAmmo ? '∞' : p.harpoonReserve})
                   </button>
 
                   <button
@@ -824,11 +848,12 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                     }
                     onClick={() => handleLaunchMissile('tomahawk_strike')}
                   >
-                    VLS TOMAHAWK ({snapshot.sandbox.infiniteAmmo ? '∞' : p.tomahawkReserve})
+                    {isSpace ? 'NOVA-9' : 'VLS TOMAHAWK'} (
+                    {snapshot.sandbox.infiniteAmmo ? '∞' : p.tomahawkReserve})
                   </button>
                 </div>
 
-                {/* Big Tactile Primary Mk-48 ADCAP Fire Trigger */}
+                {/* Big Tactile Primary Torpedo Fire Trigger */}
                 <button
                   type="button"
                   className="sr-tactical-btn fire"
@@ -836,7 +861,8 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   disabled={!p.tubes.some((t) => t.ready)}
                   onClick={() => engineRef.current?.fireTorpedo()}
                 >
-                  FIRE MK-48 ADCAP ({snapshot.sandbox.infiniteAmmo ? '∞' : p.torpedoReserve})
+                  {isSpace ? 'FIRE QUANTUM TORPEDO' : 'FIRE MK-48 ADCAP'} (
+                  {snapshot.sandbox.infiniteAmmo ? '∞' : p.torpedoReserve})
                 </button>
               </div>
             </div>

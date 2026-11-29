@@ -143,11 +143,20 @@ export function stepPlayerSubmarinePhysics(
   sub.position.x += Math.sin(headingRad) * forwardMps * dt;
   sub.position.z -= Math.cos(headingRad) * forwardMps * dt;
 
-  // 5. Cavitation & Radiated Acoustic Signature (dB)
+  // 5. Phase-Cloak Capacitor, Cavitation & Radiated Signature (dB)
+  if (sub.cloaked) {
+    sub.cloakEnergyPct = Math.max(0, sub.cloakEnergyPct - 1.45 * dt);
+    if (sub.cloakEnergyPct <= 0) {
+      sub.cloaked = false;
+    }
+  } else {
+    sub.cloakEnergyPct = Math.min(100, (sub.cloakEnergyPct ?? 100) + 6.5 * dt);
+  }
+
   const cavThreshold = getCavitationThresholdKnots(sub.depthMeters, stats.cavitationBonusKnots);
   sub.cavitating = Math.abs(sub.speedKnots) > cavThreshold;
 
-  const machineryQuietBonus = sub.silentRunning ? -7 : 0;
+  const machineryQuietBonus = (sub.silentRunning ? -7 : 0) + (sub.cloaked ? -26 : 0);
   const speedNoise = Math.pow(Math.abs(sub.speedKnots), 1.32) * 0.68;
   const cavitationPenalty = sub.cavitating ? 28 : 0;
   sub.radiatedNoiseDb = Math.round(

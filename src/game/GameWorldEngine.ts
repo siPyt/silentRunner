@@ -1,5 +1,10 @@
 import { stepWorldVesselsAi } from '@/game/ai';
 import {
+  SOLAR_SYSTEM_SECTORS,
+  SOLAR_WAR_MISSIONS,
+  SPACE_VESSEL_NAMES,
+} from '@/game/data/solarSystem';
+import {
   getEffectiveSubStats,
   SUBMARINE_BLUEPRINTS,
   type EffectiveSubStats,
@@ -31,6 +36,7 @@ import type {
   PlayerSubmarineState,
   SubmarineClassId,
   SubmarineUpgrades,
+  TheaterDomain,
   ThrottleSetting,
   TimeOfDay,
   VesselBlueprintId,
@@ -60,7 +66,26 @@ const WARSHIP_NAMES = [
   'CGN Pyotr Velikiy',
 ];
 
+const SPACE_MERCHANT_NAMES = [
+  'CSV Shackleton Haul',
+  'CSV Ganymede Star',
+  'CSV Titan Cryo-One',
+  'CSV Ceres Prosperity',
+  'SLV Europa Crown',
+  'CSV Enceladus Ice',
+];
+
+const SPACE_WARSHIP_NAMES = [
+  'MCR Scipio',
+  'UNN Hyperion',
+  'JNV Callisto Lance',
+  'OBS Leviathan',
+  'SSV Void Stalker',
+  'SNV Cassini Shield',
+];
+
 export interface EngineStartConfig {
+  domain?: TheaterDomain;
   mode: GameMode;
   subClassId: SubmarineClassId;
   upgrades: SubmarineUpgrades;
@@ -69,9 +94,7 @@ export interface EngineStartConfig {
 }
 
 /**
- * Deterministic modern submarine combat simulation engine.
- * Supports Open-World Career Patrol (with DEFCON 5->1 naval response),
- * Free-Roam Sandbox (live ship spawner & environment controls), and WW3 Campaign Missions.
+ * Deterministic modern submarine & deep-space stealth combat simulation engine.
  */
 export class GameWorldEngine {
   private state: WorldSnapshot;
@@ -79,20 +102,28 @@ export class GameWorldEngine {
   private openWorldSpawnTimerSec = 14;
 
   constructor(config: EngineStartConfig) {
+    const domain: TheaterDomain = config.domain ?? 'naval';
     const blueprint = SUBMARINE_BLUEPRINTS[config.subClassId];
     this.subStats = getEffectiveSubStats(blueprint, config.upgrades);
 
+    const allMissions = domain === 'space' ? SOLAR_WAR_MISSIONS : WW3_MISSIONS;
+    const allSectors = domain === 'space' ? SOLAR_SYSTEM_SECTORS : THEATER_SECTORS;
+
     const mission =
       config.mode === 'ww3_mission'
-        ? WW3_MISSIONS.find((m) => m.id === config.missionId) ?? WW3_MISSIONS[0]!
+        ? allMissions.find((m) => m.id === config.missionId) ?? allMissions[0]!
         : undefined;
 
     const sector =
-      THEATER_SECTORS.find(
-        (s) => s.id === (mission ? mission.theaterId : config.theaterId ?? 'giuk_gap'),
-      ) ?? THEATER_SECTORS[0]!;
+      allSectors.find(
+        (s) =>
+          s.id ===
+          (mission
+            ? mission.theaterId
+            : config.theaterId ?? (domain === 'space' ? 'sol_saturn_titan' : 'giuk_gap')),
+      ) ?? allSectors[0]!;
 
-    const startDepth = config.mode === 'ww3_mission' ? 42 : 18;
+    const startDepth = domain === 'space' ? 35 : config.mode === 'ww3_mission' ? 28 : 12;
 
     const player: PlayerSubmarineState = {
       classId: config.subClassId,
@@ -100,8 +131,8 @@ export class GameWorldEngine {
       headingDeg: 0,
       targetHeadingDeg: 0,
       rudderInput: 0,
-      speedKnots: 8,
-      targetSpeedKnots: 8,
+      speedKnots: 10,
+      targetSpeedKnots: 10,
       throttle: 'AHEAD_1_3',
       depthMeters: startDepth,
       targetDepthMeters: startDepth,
@@ -110,8 +141,10 @@ export class GameWorldEngine {
       hullIntegrity: blueprint.maxHullIntegrity,
       maxHullIntegrity: blueprint.maxHullIntegrity,
       silentRunning: false,
+      cloaked: domain === 'space',
+      cloakEnergyPct: 100,
       cavitating: false,
-      periscopeRaised: startDepth <= 20,
+      periscopeRaised: domain === 'space' || startDepth <= 20,
       radiatedNoiseDb: this.subStats.baseNoiseDb,
       batteryReservePct: 100,
       torpedoReserve: blueprint.torpedoTubeCount * 4,
@@ -133,6 +166,7 @@ export class GameWorldEngine {
     const initialTimeOfDay: TimeOfDay = mission ? mission.timeOfDay : sector.defaultTimeOfDay;
 
     this.state = {
+      domain,
       mode: config.mode,
       missionId: mission?.id,
       sector,
@@ -186,7 +220,8 @@ export class GameWorldEngine {
   }
 
   private populateMission(missionId: string): void {
-    const mission = WW3_MISSIONS.find((m) => m.id === missionId) ?? WW3_MISSIONS[0]!;
+    const pool = this.state.domain === 'space' ? SOLAR_WAR_MISSIONS : WW3_MISSIONS;
+    const mission = pool.find((m) => m.id === missionId) ?? pool[0]!;
     let targetTotal = 0;
     for (const sp of mission.spawns) {
       const bp = VESSEL_BLUEPRINTS[sp.blueprintId];
@@ -333,8 +368,18 @@ export class GameWorldEngine {
   ): WorldVessel {
     const bp = VESSEL_BLUEPRINTS[blueprintId];
     const isCiv = bp.category === 'civilian';
-    const pool = isCiv ? MERCHANT_SHIP_NAMES : WARSHIP_NAMES;
-    const label = pool[vesselSeq % pool.length] ?? bp.name;
+    const isSpace = this.state.domain === 'space';
+    const pool = isSpace
+      ? isCiv
+        ? SPACE_MERCHANT_NAMES
+        : SPACE_WARSHIP_NAMES
+      : isCiv
+        ? MERCHANT_SHIP_NAMES
+        : WARSHIP_NAMES;
+    const label = isSpace
+      ? `${pool[vesselSeq % pool.length]} (${SPACE_VESSEL_NAMES[blueprintId].name})`
+      : pool[vesselSeq % pool.length] ?? bp.name;
+    const defaultDep = isSpace ? 25 + (vesselSeq % 5) * 18 : bp.defaultDepthMeters;
     const vessel: WorldVessel = {
       id: `vessel-${vesselSeq++}`,
       blueprintId,
@@ -342,12 +387,12 @@ export class GameWorldEngine {
       hullNumber: `${bp.id.slice(0, 3).toUpperCase()}-${vesselSeq}`,
       category: bp.category,
       faction: isCiv ? 'neutral_shipping' : 'hostile',
-      position: { x, y: -bp.defaultDepthMeters, z },
+      position: { x, y: -defaultDep, z },
       headingDeg,
       targetHeadingDeg: headingDeg,
       speedKnots: bp.cruiseSpeedKnots,
-      depthMeters: bp.defaultDepthMeters,
-      targetDepthMeters: bp.defaultDepthMeters,
+      depthMeters: defaultDep,
+      targetDepthMeters: defaultDep,
       pitchDeg: 0,
       rollDeg: 0,
       hull: bp.maxHull,
@@ -407,12 +452,23 @@ export class GameWorldEngine {
   }
 
   crashDive(): void {
-    this.state.player.periscopeRaised = false;
     const emergencyDepth = Math.min(
       this.state.seaFloorDepthMeters - 20,
       this.state.thermoclineDepthMeters + 40,
     );
     this.setTargetDepth(emergencyDepth);
+    if (this.state.domain === 'space') {
+      if (this.state.player.cloakEnergyPct > 8) {
+        this.state.player.cloaked = true;
+      }
+      this.pushEvent({
+        type: 'radio_message',
+        message: `EMERGENCY PHASE CLOAK ENGAGED — Dropping into ${this.state.thermoclineDepthMeters}m radiation shadow!`,
+        severity: 'warning',
+      });
+      return;
+    }
+    this.state.player.periscopeRaised = false;
     if (this.state.player.throttle === 'ALL_STOP' || this.state.player.throttle === 'BACK_FULL') {
       this.state.player.throttle = 'AHEAD_FULL';
     }
@@ -421,6 +477,26 @@ export class GameWorldEngine {
       message: `CRASH DIVE! Retracting masts — diving beneath ${this.state.thermoclineDepthMeters}m thermal layer to ${emergencyDepth}m!`,
       severity: 'warning',
     });
+  }
+
+  toggleCloak(): boolean {
+    if (!this.state.player.cloaked && this.state.player.cloakEnergyPct < 5) {
+      this.pushEvent({
+        type: 'radio_message',
+        message: 'Phase-Cloak capacitor recharging — wait for ≥5% charge.',
+        severity: 'warning',
+      });
+      return false;
+    }
+    this.state.player.cloaked = !this.state.player.cloaked;
+    this.pushEvent({
+      type: 'radio_message',
+      message: this.state.player.cloaked
+        ? 'ACTIVE PHASE CLOAK ENGAGED: Hull refractive index masked (-26 dB sensor signature).'
+        : 'PHASE CLOAK DISENGAGED: Recharging metamaterial capacitors.',
+      severity: 'info',
+    });
+    return this.state.player.cloaked;
   }
 
   toggleSilentRunning(): boolean {
@@ -436,6 +512,10 @@ export class GameWorldEngine {
   }
 
   togglePeriscope(): { raised: boolean; warning?: string } {
+    if (this.state.domain === 'space') {
+      this.state.player.periscopeRaised = true;
+      return { raised: true };
+    }
     if (!this.state.player.periscopeRaised && this.state.player.depthMeters > 23) {
       this.setTargetDepth(16);
       return {
@@ -510,6 +590,7 @@ export class GameWorldEngine {
       weaponType,
       target,
       this.state.sandbox.infiniteAmmo,
+      this.state.domain === 'space',
     );
     if (res.projectile) {
       this.state.projectiles.push(res.projectile);
@@ -714,7 +795,9 @@ export class GameWorldEngine {
         primaryObj.currentCount = sunkMissionTargets;
         if (sunkMissionTargets >= primaryObj.requiredCount && !primaryObj.completed) {
           primaryObj.completed = true;
-          const mission = WW3_MISSIONS.find((m) => m.id === this.state.missionId);
+          const allMissions =
+            this.state.domain === 'space' ? SOLAR_WAR_MISSIONS : WW3_MISSIONS;
+          const mission = allMissions.find((m) => m.id === this.state.missionId);
           const bonus = mission?.rewardCredits ?? 2500;
           this.state.sessionCreditsEarned += bonus;
           this.state.missionStatus = 'victory';

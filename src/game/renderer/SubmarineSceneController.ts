@@ -12,9 +12,17 @@ import {
   type VesselRig,
 } from '@/game/renderer/NavalModels';
 import { OceanEnvironment } from '@/game/renderer/OceanEnvironment';
+import { SpaceEnvironment } from '@/game/renderer/SpaceEnvironment';
+import {
+  buildSpaceProjectileMesh,
+  buildSpaceSubmarineMesh,
+  buildSpaceVesselMesh,
+  type SpaceSubRig,
+} from '@/game/renderer/SpaceModels';
 import type {
   CameraViewMode,
   SubmarineClassId,
+  TheaterDomain,
   TimeOfDay,
   VesselCategory,
   WorldSnapshot,
@@ -36,9 +44,9 @@ export interface ProjectedVesselMarker {
 }
 
 /**
- * Coordinates the Three.js WebGL scene, UnrealBloom post-processing,
- * hybrid cameras (3D Chase/Orbit, Attack Periscope, Weapon Cam),
- * 3D screen-space target projection, and tap-to-lock picking.
+ * Coordinates the Three.js WebGL scene, real-time PCFSoftShadowMap shadows,
+ * UnrealBloom post-processing, Naval Ocean vs. Deep-Space Solar System environments,
+ * Phase-Cloak shader transitions, and 3D tap-to-lock target reticles.
  */
 export class SubmarineSceneController {
   private renderer: THREE.WebGLRenderer;
@@ -46,21 +54,23 @@ export class SubmarineSceneController {
   private bloomPass: UnrealBloomPass;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private ocean: OceanEnvironment;
+  private ocean: OceanEnvironment | null = null;
+  private spaceEnv: SpaceEnvironment | null = null;
   private effects: EffectsManager;
 
-  private playerRig: SubmarineRig | null = null;
+  private activeDomain: TheaterDomain;
+  private playerRig: SubmarineRig | SpaceSubRig | null = null;
   private loadedPlayerSubClass: SubmarineClassId | null = null;
   private vesselRigs = new Map<string, VesselRig>();
   private projectileMeshes = new Map<string, THREE.Group>();
   private decoyMeshes = new Map<string, THREE.Mesh>();
   private processedEventIds = new Set<string>();
 
-  // Camera state — defaults directly behind submarine bow-forward!
+  // Default bow-forward elevated chase camera so ocean waves, sky & horizon ships are all in frame!
   private viewMode: CameraViewMode = 'orbit';
   private orbitYawRad = 0;
-  private orbitPitchRad = 0.2;
-  private orbitDistance = 54;
+  private orbitPitchRad = 0.42;
+  private orbitDistance = 68;
   private periscopeBearingDeg = 0;
   private periscopeElevationDeg = 0;
   private periscopeZoom: 1 | 4 | 12 = 1;
@@ -68,7 +78,6 @@ export class SubmarineSceneController {
   private particleTimer = 0;
   private lastProjectedMarkers: ProjectedVesselMarker[] = [];
 
-  // Pointer/Touch gesture & tap-to-select tracking
   private activePointers = new Map<number, { x: number; y: number }>();
   private pointerDownOrigin: { x: number; y: number } | null = null;
   private pointerDragged = false;
@@ -78,14 +87,21 @@ export class SubmarineSceneController {
 
   constructor(
     private readonly container: HTMLElement,
+    domain: TheaterDomain = 'naval',
     onPickVessel?: (vesselId: string) => void,
   ) {
+    this.activeDomain = domain;
     this.onPickVessel = onPickVessel;
+    if (domain === 'space') {
+      this.orbitPitchRad = 0.26;
+      this.orbitDistance = 62;
+    }
+
     const initW = Math.max(1, container.clientWidth || window.innerWidth || 800);
     const initH = Math.max(1, container.clientHeight || window.innerHeight || 600);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(52, initW / initH, 0.5, 14000);
+    this.camera = new THREE.PerspectiveCamera(52, initW / initH, 0.5, 18000);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -93,20 +109,30 @@ export class SubmarineSceneController {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(initW, initH);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = domain === 'space' ? 1.18 : 1.06;
     container.appendChild(this.renderer.domElement);
 
-    // Post-Processing: RenderPass + UnrealBloomPass + OutputPass
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.34, 0.42, 0.85);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(initW, initH),
+      domain === 'space' ? 0.55 : 0.3,
+      0.42,
+      0.84,
+    );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
 
-    this.ocean = new OceanEnvironment(this.scene, this.renderer);
-    this.effects = new EffectsManager(this.scene);
+    if (domain === 'space') {
+      this.spaceEnv = new SpaceEnvironment(this.scene, this.renderer);
+    } else {
+      this.ocean = new OceanEnvironment(this.scene, this.renderer);
+    }
 
+    this.effects = new EffectsManager(this.scene);
     this.bindInputGestures(this.renderer.domElement);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -125,12 +151,13 @@ export class SubmarineSceneController {
 
   resetOrbitBehindSub(): void {
     this.orbitYawRad = 0;
-    this.orbitPitchRad = 0.2;
-    this.orbitDistance = 54;
+    this.orbitPitchRad = this.activeDomain === 'space' ? 0.26 : 0.42;
+    this.orbitDistance = this.activeDomain === 'space' ? 62 : 68;
   }
 
   isOrbitOffset(): boolean {
-    return Math.abs(this.orbitYawRad) > 0.12 || Math.abs(this.orbitPitchRad - 0.2) > 0.22;
+    const basePitch = this.activeDomain === 'space' ? 0.26 : 0.42;
+    return Math.abs(this.orbitYawRad) > 0.12 || Math.abs(this.orbitPitchRad - basePitch) > 0.24;
   }
 
   setPeriscopeZoom(zoom: 1 | 4 | 12): void {
@@ -201,15 +228,15 @@ export class SubmarineSceneController {
           this.periscopeBearingDeg = (this.periscopeBearingDeg + dx * sens + 360) % 360;
           this.periscopeElevationDeg = THREE.MathUtils.clamp(
             this.periscopeElevationDeg - dy * sens * 0.65,
-            -18,
-            26,
+            -22,
+            28,
           );
         } else {
           this.orbitYawRad += dx * 0.0065;
           this.orbitPitchRad = THREE.MathUtils.clamp(
             this.orbitPitchRad + dy * 0.0055,
             -0.95,
-            1.25,
+            1.28,
           );
         }
       } else if (this.activePointers.size === 2 && this.viewMode !== 'periscope') {
@@ -217,7 +244,7 @@ export class SubmarineSceneController {
         const dist = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
         if (this.lastPinchDist > 0) {
           const delta = this.lastPinchDist - dist;
-          this.orbitDistance = THREE.MathUtils.clamp(this.orbitDistance + delta * 0.32, 22, 300);
+          this.orbitDistance = THREE.MathUtils.clamp(this.orbitDistance + delta * 0.32, 24, 320);
         }
         this.lastPinchDist = dist;
       }
@@ -233,9 +260,8 @@ export class SubmarineSceneController {
         const rect = dom.getBoundingClientRect();
         const tapX = e.clientX - rect.left;
         const tapY = e.clientY - rect.top;
-        // Pick nearest visible projected vessel marker within 52px tap radius
         let bestId: string | null = null;
-        let bestDist = 52;
+        let bestDist = 54;
         for (const m of this.lastProjectedMarkers) {
           const d = Math.hypot(tapX - m.xPx, tapY - m.yPx);
           if (d < bestDist) {
@@ -265,8 +291,8 @@ export class SubmarineSceneController {
         if (this.viewMode !== 'periscope') {
           this.orbitDistance = THREE.MathUtils.clamp(
             this.orbitDistance + e.deltaY * 0.065,
-            22,
-            300,
+            24,
+            320,
           );
         }
       },
@@ -275,17 +301,23 @@ export class SubmarineSceneController {
   }
 
   renderSnapshot(snapshot: WorldSnapshot, dt: number): void {
-    if (this.activeTimeOfDay !== snapshot.timeOfDay) {
+    const isSpace = snapshot.domain === 'space';
+
+    if (isSpace && this.spaceEnv) {
+      this.spaceEnv.configureSector(snapshot.sector);
+    } else if (this.ocean && this.activeTimeOfDay !== snapshot.timeOfDay) {
       this.activeTimeOfDay = snapshot.timeOfDay;
       this.ocean.setTimeOfDay(snapshot.timeOfDay);
     }
 
-    // 1. Sync Player Submarine 3D Rig
+    // 1. Sync Player Submarine / Space-Sub 3D Rig
     if (!this.playerRig || this.loadedPlayerSubClass !== snapshot.player.classId) {
       if (this.playerRig) {
         this.scene.remove(this.playerRig.root);
       }
-      this.playerRig = buildSubmarineMesh(snapshot.player.classId);
+      this.playerRig = isSpace
+        ? buildSpaceSubmarineMesh(snapshot.player.classId)
+        : buildSubmarineMesh(snapshot.player.classId);
       this.loadedPlayerSubClass = snapshot.player.classId;
       this.scene.add(this.playerRig.root);
     }
@@ -298,18 +330,41 @@ export class SubmarineSceneController {
     this.playerRig.root.rotation.x = -THREE.MathUtils.degToRad(p.pitchDeg);
     this.playerRig.root.rotation.z = THREE.MathUtils.degToRad(p.rollDeg);
 
-    // Animate pump-jet rotor, control surfaces & retractable photonic mast
-    this.playerRig.propeller.rotation.z += dt * p.speedKnots * 0.95;
-    const targetMastY = p.periscopeRaised ? 5.2 : 1.5;
-    this.playerRig.periscopeMast.position.y = THREE.MathUtils.lerp(
-      this.playerRig.periscopeMast.position.y,
-      targetMastY,
-      Math.min(1, dt * 4.5),
-    );
+    if (isSpace && 'cloakShell' in this.playerRig) {
+      // Animate Active Phase-Cloak Field & Fusion Drive Thruster Plumes!
+      const sRig = this.playerRig;
+      const targetOpacity = p.cloaked ? 0.22 : 1.0;
+      for (const hm of sRig.hullMeshes) {
+        const mat = hm.material as THREE.Material & { opacity: number };
+        mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, Math.min(1, dt * 6));
+      }
+      const shellMat = sRig.cloakShell.material as THREE.MeshBasicMaterial;
+      const desiredShell = p.cloaked
+        ? 0.34 + 0.12 * Math.sin(snapshot.elapsedSec * 5.5)
+        : 0.0;
+      shellMat.opacity = THREE.MathUtils.lerp(shellMat.opacity, desiredShell, Math.min(1, dt * 6));
+
+      const thrustScale = Math.max(0.15, Math.abs(p.speedKnots) / 28);
+      for (const glow of sRig.thrusterGlows) {
+        glow.scale.set(1, p.cloaked ? thrustScale * 0.35 : thrustScale * 1.25, 1);
+        (glow.material as THREE.MeshBasicMaterial).color.setHex(
+          p.cloaked ? 0x6366f1 : p.cavitating ? 0xf97316 : 0x38bdf8,
+        );
+      }
+    } else {
+      this.playerRig.propeller.rotation.z += dt * p.speedKnots * 0.95;
+      const targetMastY = p.periscopeRaised ? 5.2 : 1.5;
+      this.playerRig.periscopeMast.position.y = THREE.MathUtils.lerp(
+        this.playerRig.periscopeMast.position.y,
+        targetMastY,
+        Math.min(1, dt * 4.5),
+      );
+    }
+
     this.playerRig.divePlanes.rotation.x = THREE.MathUtils.degToRad(p.pitchDeg * 0.85);
     this.playerRig.rudderFin.rotation.y = THREE.MathUtils.degToRad(-p.rudderInput * 24);
 
-    // 2. Sync World Vessels
+    // 2. Sync World Vessels / Starships
     const activeVesselIds = new Set<string>();
     for (const v of snapshot.vessels) {
       if (v.destroyed && v.sinkingProgress >= 1) continue;
@@ -317,7 +372,7 @@ export class SubmarineSceneController {
 
       let rig = this.vesselRigs.get(v.id);
       if (!rig) {
-        rig = buildVesselMesh(v.blueprintId);
+        rig = isSpace ? buildSpaceVesselMesh(v.blueprintId) : buildVesselMesh(v.blueprintId);
         this.vesselRigs.set(v.id, rig);
         this.scene.add(rig.root);
       }
@@ -327,7 +382,7 @@ export class SubmarineSceneController {
       let wavePitch = 0;
       let waveRoll = 0;
 
-      if (v.category !== 'submarine') {
+      if (!isSpace && this.ocean && v.category !== 'submarine') {
         const waveCenter = this.ocean.getWaveHeightAt(
           v.position.x,
           v.position.z,
@@ -341,6 +396,8 @@ export class SubmarineSceneController {
         yPos = waveCenter - v.sinkingProgress * 28;
         wavePitch = Math.atan2(waveBow - waveCenter, 20) * 0.65;
         waveRoll = Math.sin(snapshot.elapsedSec * 0.95 + v.position.x * 0.02) * 0.035;
+      } else if (isSpace) {
+        yPos = -v.depthMeters - v.sinkingProgress * 35;
       }
 
       rig.root.position.set(v.position.x, yPos, v.position.z);
@@ -355,7 +412,11 @@ export class SubmarineSceneController {
         rig.radarSpinner.rotation.y += dt * 2.6;
       }
       if (rig.heliRotor && !v.destroyed) {
-        rig.heliRotor.rotation.y += dt * 16.0;
+        if (isSpace) {
+          rig.heliRotor.rotation.z += dt * 0.85;
+        } else {
+          rig.heliRotor.rotation.y += dt * 16.0;
+        }
       }
     }
 
@@ -374,7 +435,9 @@ export class SubmarineSceneController {
 
       let mesh = this.projectileMeshes.get(proj.id);
       if (!mesh) {
-        mesh = buildProjectileMesh(proj.weaponType);
+        mesh = isSpace
+          ? buildSpaceProjectileMesh(proj.weaponType)
+          : buildProjectileMesh(proj.weaponType);
         this.projectileMeshes.set(proj.id, mesh);
         this.scene.add(mesh);
       }
@@ -391,21 +454,21 @@ export class SubmarineSceneController {
       }
     }
 
-    // 4. Sync Acoustic Decoys
+    // 4. Sync Decoys
     const activeDecoyIds = new Set<string>();
     for (const d of snapshot.decoys) {
       activeDecoyIds.add(d.id);
       let mesh = this.decoyMeshes.get(d.id);
       if (!mesh) {
         mesh = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.95, 1),
-          new THREE.MeshBasicMaterial({ color: '#38bdf8', wireframe: true }),
+          new THREE.OctahedronGeometry(1.2, 1),
+          new THREE.MeshBasicMaterial({ color: 0x00e5ff, wireframe: true }),
         );
         this.decoyMeshes.set(d.id, mesh);
         this.scene.add(mesh);
       }
       mesh.position.set(d.position.x, -d.depthMeters, d.position.z);
-      mesh.rotation.y += dt * 3.8;
+      mesh.rotation.y += dt * 4.2;
     }
 
     for (const [id, mesh] of this.decoyMeshes.entries()) {
@@ -415,12 +478,12 @@ export class SubmarineSceneController {
       }
     }
 
-    // 5. Continuous Particle Trails & Combat VFX
+    // 5. Particle Trails & Combat VFX
     this.particleTimer += dt;
     if (this.particleTimer >= 0.06 && !snapshot.paused) {
       this.particleTimer = 0;
 
-      if (Math.abs(p.speedKnots) > 4 || p.cavitating) {
+      if (!isSpace && (Math.abs(p.speedKnots) > 4 || p.cavitating)) {
         const sternOffset = 20;
         this.effects.spawnCavitationBubble(
           {
@@ -432,24 +495,26 @@ export class SubmarineSceneController {
         );
       }
 
-      for (const v of snapshot.vessels) {
-        if (v.category !== 'submarine' && v.speedKnots > 3 && !v.destroyed) {
-          const vHdg = THREE.MathUtils.degToRad(v.headingDeg);
-          const wy = this.ocean.getWaveHeightAt(v.position.x, v.position.z, snapshot.elapsedSec);
-          this.effects.spawnWakeFoam(
-            v.position.x - Math.sin(vHdg) * 28,
-            wy,
-            v.position.z + Math.cos(vHdg) * 28,
-            9,
-          );
-        }
-        if ((v.hull < v.maxHull * 0.6 || v.aiState === 'sinking') && v.category !== 'submarine') {
-          this.effects.spawnSmokeColumn({ x: v.position.x, y: 3, z: v.position.z });
+      if (!isSpace && this.ocean) {
+        for (const v of snapshot.vessels) {
+          if (v.category !== 'submarine' && v.speedKnots > 3 && !v.destroyed) {
+            const vHdg = THREE.MathUtils.degToRad(v.headingDeg);
+            const wy = this.ocean.getWaveHeightAt(v.position.x, v.position.z, snapshot.elapsedSec);
+            this.effects.spawnWakeFoam(
+              v.position.x - Math.sin(vHdg) * 28,
+              wy,
+              v.position.z + Math.cos(vHdg) * 28,
+              9,
+            );
+          }
+          if ((v.hull < v.maxHull * 0.6 || v.aiState === 'sinking') && v.category !== 'submarine') {
+            this.effects.spawnSmokeColumn({ x: v.position.x, y: 3, z: v.position.z });
+          }
         }
       }
 
       for (const proj of snapshot.projectiles) {
-        if (proj.weaponType === 'mk48_torpedo') {
+        if (!isSpace && proj.weaponType === 'mk48_torpedo') {
           this.effects.spawnCavitationBubble(proj.position, 0.36);
         } else {
           this.effects.spawnMissileExhaust(proj.position);
@@ -463,7 +528,7 @@ export class SubmarineSceneController {
       if (ev.position) {
         if (ev.type === 'explosion_hit' || ev.type === 'vessel_sunk') {
           this.effects.spawnExplosion(ev.position, ev.magnitude ?? 1.0);
-        } else if (ev.type === 'missile_broach') {
+        } else if (!isSpace && ev.type === 'missile_broach') {
           this.effects.spawnMissileBroachSplash(ev.position);
         } else if (ev.type === 'active_ping') {
           this.effects.spawnSonarPulseRing(ev.position, ev.severity === 'warning');
@@ -471,13 +536,17 @@ export class SubmarineSceneController {
       }
     }
 
-    // 6. Update Camera Position & Target
+    // 6. Update Camera
     const playerWorldPos = new THREE.Vector3(p.position.x, -p.depthMeters, p.position.z);
 
     if (this.viewMode === 'periscope') {
-      const waveAtSub = this.ocean.getWaveHeightAt(p.position.x, p.position.z, snapshot.elapsedSec);
-      const mastTopY = -p.depthMeters + 9.4;
-      const eyeY = p.depthMeters <= 22 ? Math.max(waveAtSub + 2.8, mastTopY) : mastTopY;
+      const waveAtSub =
+        !isSpace && this.ocean
+          ? this.ocean.getWaveHeightAt(p.position.x, p.position.z, snapshot.elapsedSec)
+          : 0;
+      const mastTopY = -p.depthMeters + (isSpace ? 5.2 : 9.4);
+      const eyeY =
+        !isSpace && p.depthMeters <= 22 ? Math.max(waveAtSub + 3.2, mastTopY) : mastTopY;
       this.camera.position.set(
         p.position.x + Math.sin(playerHeadingRad) * 6.8,
         eyeY,
@@ -513,20 +582,27 @@ export class SubmarineSceneController {
     }
 
     this.camera.updateMatrixWorld();
-
-    // 7. Project detected vessels into 2D screen space for floating Crash-Dive HUD reticles
     this.computeProjectedVesselMarkers(snapshot);
 
-    // 8. Step VFX & Ocean shaders, then render through UnrealBloom EffectComposer
+    // 7. Update Environment & Render via EffectComposer (Shadows + Planar Water + UnrealBloom)
     this.effects.update(dt);
-    this.ocean.update(
-      snapshot.elapsedSec,
-      this.camera,
-      playerWorldPos,
-      snapshot.thermoclineDepthMeters,
-      snapshot.seaFloorDepthMeters,
-      this.scene,
-    );
+    if (isSpace && this.spaceEnv) {
+      this.spaceEnv.update(
+        snapshot.elapsedSec,
+        this.camera,
+        playerWorldPos,
+        snapshot.thermoclineDepthMeters,
+      );
+    } else if (this.ocean) {
+      this.ocean.update(
+        snapshot.elapsedSec,
+        this.camera,
+        playerWorldPos,
+        snapshot.thermoclineDepthMeters,
+        snapshot.seaFloorDepthMeters,
+        this.scene,
+      );
+    }
 
     if (this.viewMode !== 'sonar') {
       this.composer.render();
@@ -541,7 +617,12 @@ export class SubmarineSceneController {
 
     for (const v of snapshot.vessels) {
       if (v.destroyed || !v.detected) continue;
-      const elevationOffset = v.category === 'submarine' ? -v.depthMeters + 6 : 16;
+      const elevationOffset =
+        snapshot.domain === 'space'
+          ? -v.depthMeters + 12
+          : v.category === 'submarine'
+            ? -v.depthMeters + 6
+            : 16;
       projVec.set(v.position.x, elevationOffset, v.position.z);
       projVec.project(this.camera);
 
@@ -550,7 +631,6 @@ export class SubmarineSceneController {
       let screenY = (-projVec.y * 0.5 + 0.5) * h;
 
       if (!inFront) {
-        // Flip behind-camera coordinates to screen edges so player sees directional indicator
         screenX = w - screenX;
         screenY = h * 0.52;
       }
@@ -570,7 +650,7 @@ export class SubmarineSceneController {
 
       markers.push({
         id: v.id,
-        label: v.classified ? v.name : `SONAR CONTACT ${v.id.slice(-3)}`,
+        label: v.classified ? v.name : `CONTACT ${v.id.slice(-3)}`,
         subLabel: v.classified ? v.hullNumber : `${Math.round(v.sonarQuality)}% SOLUTION`,
         rangeMeters: v.rangeMeters,
         hullPct: Math.round((v.hull / v.maxHull) * 100),
@@ -594,19 +674,20 @@ export class SubmarineSceneController {
 
     this.camera.position.set(
       anchor.x - Math.sin(backAngle) * horizDist,
-      anchor.y + vertOffset + 3.0,
+      anchor.y + vertOffset + 3.5,
       anchor.z + Math.cos(backAngle) * horizDist,
     );
     this.camera.lookAt(
-      anchor.x + Math.sin(subHeadingRad) * 10,
-      anchor.y + 2.2,
-      anchor.z - Math.cos(subHeadingRad) * 10,
+      anchor.x + Math.sin(subHeadingRad) * 16,
+      anchor.y + 3.0,
+      anchor.z - Math.cos(subHeadingRad) * 16,
     );
   }
 
   dispose(): void {
     this.resizeObserver.disconnect();
-    this.ocean.dispose();
+    this.ocean?.dispose();
+    this.spaceEnv?.dispose();
     this.effects.dispose();
     this.composer.dispose();
     this.renderer.dispose();

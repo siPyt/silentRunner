@@ -1,268 +1,208 @@
 import * as THREE from 'three';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { Water } from 'three/examples/jsm/objects/Water.js';
 import type { TimeOfDay } from '@/types/game';
 
-interface EnvironmentPalette {
-  skyTop: THREE.Color;
-  skyHorizon: THREE.Color;
-  underwaterShallow: THREE.Color;
-  underwaterDeep: THREE.Color;
-  sunColor: THREE.Color;
+interface NavalSkyPreset {
+  elevationDeg: number;
+  azimuthDeg: number;
+  turbidity: number;
+  rayleigh: number;
+  mieCoefficient: number;
+  mieDirectionalG: number;
+  waterColor: number;
+  sunColor: number;
   sunIntensity: number;
-  ambientIntensity: number;
-  sunElevationRad: number;
-  waveScale: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemiIntensity: number;
+  underwaterColor: number;
+  distortionScale: number;
+  waveHeightScale: number;
 }
 
-const PALETTES: Record<TimeOfDay, EnvironmentPalette> = {
+const SKY_PRESETS: Record<TimeOfDay, NavalSkyPreset> = {
   dawn: {
-    skyTop: new THREE.Color('#132d54'),
-    skyHorizon: new THREE.Color('#f2946b'),
-    underwaterShallow: new THREE.Color('#0d6380'),
-    underwaterDeep: new THREE.Color('#031527'),
-    sunColor: new THREE.Color('#ffbe8f'),
-    sunIntensity: 2.8,
-    ambientIntensity: 0.95,
-    sunElevationRad: 0.2,
-    waveScale: 1.0,
+    elevationDeg: 5.5,
+    azimuthDeg: 145,
+    turbidity: 8.5,
+    rayleigh: 2.8,
+    mieCoefficient: 0.006,
+    mieDirectionalG: 0.82,
+    waterColor: 0x00344d,
+    sunColor: 0xffb076,
+    sunIntensity: 3.2,
+    hemiSky: 0xfca5a5,
+    hemiGround: 0x0b3b54,
+    hemiIntensity: 1.15,
+    underwaterColor: 0x074863,
+    distortionScale: 3.4,
+    waveHeightScale: 1.0,
   },
   day: {
-    skyTop: new THREE.Color('#0c4a82'),
-    skyHorizon: new THREE.Color('#8cd3f0'),
-    underwaterShallow: new THREE.Color('#087f96'),
-    underwaterDeep: new THREE.Color('#031b33'),
-    sunColor: new THREE.Color('#fffbeb'),
-    sunIntensity: 3.2,
-    ambientIntensity: 1.25,
-    sunElevationRad: 0.78,
-    waveScale: 1.0,
+    elevationDeg: 32,
+    azimuthDeg: 162,
+    turbidity: 3.2,
+    rayleigh: 1.65,
+    mieCoefficient: 0.0035,
+    mieDirectionalG: 0.78,
+    waterColor: 0x004466,
+    sunColor: 0xfffbeb,
+    sunIntensity: 3.8,
+    hemiSky: 0x93ddff,
+    hemiGround: 0x0a4a6e,
+    hemiIntensity: 1.45,
+    underwaterColor: 0x085e7d,
+    distortionScale: 3.6,
+    waveHeightScale: 1.0,
   },
   sunset: {
-    skyTop: new THREE.Color('#1a1c4b'),
-    skyHorizon: new THREE.Color('#fb7185'),
-    underwaterShallow: new THREE.Color('#0e587a'),
-    underwaterDeep: new THREE.Color('#030f21'),
-    sunColor: new THREE.Color('#fdba74'),
-    sunIntensity: 3.0,
-    ambientIntensity: 0.9,
-    sunElevationRad: 0.14,
-    waveScale: 1.08,
+    elevationDeg: 2.8,
+    azimuthDeg: 205,
+    turbidity: 10.0,
+    rayleigh: 3.4,
+    mieCoefficient: 0.008,
+    mieDirectionalG: 0.86,
+    waterColor: 0x062942,
+    sunColor: 0xff7b3a,
+    sunIntensity: 3.4,
+    hemiSky: 0xfd8b5c,
+    hemiGround: 0x082840,
+    hemiIntensity: 1.1,
+    underwaterColor: 0x083e59,
+    distortionScale: 3.9,
+    waveHeightScale: 1.1,
   },
   night: {
-    skyTop: new THREE.Color('#020617'),
-    skyHorizon: new THREE.Color('#132e4f'),
-    underwaterShallow: new THREE.Color('#083b59'),
-    underwaterDeep: new THREE.Color('#020b18'),
-    sunColor: new THREE.Color('#93c5fd'),
-    sunIntensity: 1.35,
-    ambientIntensity: 0.75,
-    sunElevationRad: 0.52,
-    waveScale: 0.95,
+    elevationDeg: -4,
+    azimuthDeg: 170,
+    turbidity: 2.0,
+    rayleigh: 0.45,
+    mieCoefficient: 0.002,
+    mieDirectionalG: 0.7,
+    waterColor: 0x021324,
+    sunColor: 0x7dd3fc,
+    sunIntensity: 1.6,
+    hemiSky: 0x1e3a5f,
+    hemiGround: 0x041529,
+    hemiIntensity: 0.95,
+    underwaterColor: 0x052842,
+    distortionScale: 2.8,
+    waveHeightScale: 0.9,
   },
   storm: {
-    skyTop: new THREE.Color('#0f172a'),
-    skyHorizon: new THREE.Color('#475569'),
-    underwaterShallow: new THREE.Color('#0b4559'),
-    underwaterDeep: new THREE.Color('#020e1c'),
-    sunColor: new THREE.Color('#e2e8f0'),
-    sunIntensity: 1.5,
-    ambientIntensity: 0.85,
-    sunElevationRad: 0.48,
-    waveScale: 2.25,
+    elevationDeg: 14,
+    azimuthDeg: 155,
+    turbidity: 16.0,
+    rayleigh: 0.95,
+    mieCoefficient: 0.022,
+    mieDirectionalG: 0.65,
+    waterColor: 0x082330,
+    sunColor: 0xcbd5e1,
+    sunIntensity: 2.1,
+    hemiSky: 0x64748b,
+    hemiGround: 0x092230,
+    hemiIntensity: 1.15,
+    underwaterColor: 0x06374a,
+    distortionScale: 7.2,
+    waveHeightScale: 2.1,
   },
 };
 
-const OCEAN_VERTEX_SHADER = /* glsl */ `
-  uniform float uTime;
-  uniform float uWaveScale;
-  varying vec3 vWorldPos;
-  varying vec3 vMacroNormal;
-  varying float vCrestHeight;
-
-  vec3 gerstnerWave(vec2 pos, vec2 dir, float steepness, float wavelength, float speed, inout vec3 tangent, inout vec3 binormal) {
-    float k = 6.2831853 / wavelength;
-    float c = sqrt(9.8 / k) * speed;
-    vec2 d = normalize(dir);
-    float f = k * (dot(d, pos) - c * uTime);
-    float s = steepness * uWaveScale;
-    float a = s / k;
-
-    tangent += vec3(
-      -d.x * d.x * s * sin(f),
-      d.x * s * cos(f),
-      -d.x * d.y * s * sin(f)
-    );
-    binormal += vec3(
-      -d.x * d.y * s * sin(f),
-      d.y * s * cos(f),
-      -d.y * d.y * s * sin(f)
-    );
-
-    return vec3(d.x * (a * cos(f)), a * sin(f), d.y * (a * cos(f)));
-  }
-
-  void main() {
-    vec4 worldBase = modelMatrix * vec4(position, 1.0);
-    vec2 xz = worldBase.xz;
-
-    vec3 tangent = vec3(1.0, 0.0, 0.0);
-    vec3 binormal = vec3(0.0, 0.0, 1.0);
-    vec3 offset = vec3(0.0);
-
-    offset += gerstnerWave(xz, vec2(1.0, 0.35), 0.15, 72.0, 1.05, tangent, binormal);
-    offset += gerstnerWave(xz, vec2(0.45, 0.9), 0.12, 38.0, 1.15, tangent, binormal);
-    offset += gerstnerWave(xz, vec2(-0.65, 0.55), 0.09, 19.0, 1.25, tangent, binormal);
-    offset += gerstnerWave(xz, vec2(0.2, -0.95), 0.06, 9.5, 1.4, tangent, binormal);
-
-    vec3 displacedWorld = worldBase.xyz + offset;
-    vWorldPos = displacedWorld;
-    vMacroNormal = normalize(cross(binormal, tangent));
-    vCrestHeight = offset.y;
-
-    gl_Position = projectionMatrix * viewMatrix * vec4(displacedWorld, 1.0);
-  }
-`;
-
-const OCEAN_FRAGMENT_SHADER = /* glsl */ `
-  uniform float uTime;
-  uniform float uWaveScale;
-  uniform vec3 uCameraPos;
-  uniform vec3 uSunDir;
-  uniform vec3 uSunColor;
-  uniform vec3 uSkyTop;
-  uniform vec3 uSkyHorizon;
-  uniform vec3 uWaterShallow;
-  uniform vec3 uWaterDeep;
-  uniform float uUnderwater;
-
-  varying vec3 vWorldPos;
-  varying vec3 vMacroNormal;
-  varying float vCrestHeight;
-
-  // Procedural multi-octave capillary water ripples for razor-sharp close-up reflections
-  float waveHash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-  }
-
-  float waveNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(waveHash(i + vec2(0.0, 0.0)), waveHash(i + vec2(1.0, 0.0)), u.x),
-      mix(waveHash(i + vec2(0.0, 1.0)), waveHash(i + vec2(1.0, 1.0)), u.x),
-      u.y
-    );
-  }
-
-  float rippleHeight(vec2 xz, float t) {
-    float h = 0.0;
-    h += waveNoise(xz * 0.26 + vec2(t * 0.85, -t * 0.55)) * 0.5;
-    h += waveNoise(xz * 0.72 + vec2(-t * 1.25, t * 0.95)) * 0.25;
-    h += waveNoise(xz * 1.85 + vec2(t * 1.8, t * 1.4)) * 0.125;
-    return h;
-  }
-
-  vec3 computeFineNormal(vec2 xz, vec3 macroN, float dist) {
-    // Attenuate high-frequency ripples in distance to prevent aliasing shimmer
-    float detailFade = 1.0 - smoothstep(80.0, 950.0, dist);
-    if (detailFade <= 0.01) return macroN;
-    float eps = 0.28;
-    float hC = rippleHeight(xz, uTime);
-    float hX = rippleHeight(xz + vec2(eps, 0.0), uTime);
-    float hZ = rippleHeight(xz + vec2(0.0, eps), uTime);
-    vec3 microN = normalize(vec3((hC - hX) * 0.55 * detailFade, 1.0, (hC - hZ) * 0.55 * detailFade));
-    return normalize(mix(macroN, normalize(macroN + vec3(microN.x, 0.0, microN.z)), 0.85));
-  }
-
-  void main() {
-    float dist = length(uCameraPos - vWorldPos);
-    vec3 viewDir = normalize(uCameraPos - vWorldPos);
-    vec3 n = computeFineNormal(vWorldPos.xz, normalize(vMacroNormal), dist);
-
-    // Lace foam pattern on wave crests
-    float foamNoise = waveNoise(vWorldPos.xz * 0.35 + vec2(uTime * 0.3, -uTime * 0.2));
-    float crestMask = smoothstep(0.48 * uWaveScale, 1.65 * uWaveScale, vCrestHeight + foamNoise * 0.38);
-
-    if (uUnderwater > 0.5) {
-      // Looking up from underwater: shimmering Snell's Window & turquoise refraction
-      vec3 downNormal = -n;
-      vec3 rayToSurface = normalize(vWorldPos - uCameraPos);
-      float upDot = dot(rayToSurface, vec3(0.0, 1.0, 0.0) + downNormal * 0.22);
-      float snellWindow = smoothstep(0.48, 0.76, upDot);
-
-      vec3 refractedSky = mix(
-        uWaterShallow * 0.72,
-        uSkyHorizon * 1.05 + uSunColor * 0.32,
-        snellWindow
-      );
-      float sunGlint = pow(max(0.0, dot(reflect(-uSunDir, downNormal), viewDir)), 64.0);
-      vec3 col = refractedSky + uSunColor * sunGlint * 1.15 + vec3(crestMask * 0.22);
-
-      float uwFog = 1.0 - exp(-dist * 0.0024);
-      col = mix(col, uWaterShallow * 0.58, clamp(uwFog, 0.0, 1.0));
-      gl_FragColor = vec4(col, 0.9);
-      return;
-    }
-
-    // Above-water cinematic ocean shading with subsurface wave-crest glow & sharp sun glitter
-    float fresnel = pow(1.0 - max(0.0, dot(viewDir, n)), 4.5);
-    fresnel = clamp(0.04 + 0.96 * fresnel, 0.0, 1.0);
-
-    vec3 reflDir = reflect(-viewDir, n);
-    vec3 skyReflect = mix(uSkyHorizon, uSkyTop, clamp(reflDir.y * 0.82 + 0.18, 0.0, 1.0));
-
-    // Subsurface turquoise glow when sunlight back-lights wave crests
-    float backLight = pow(clamp(dot(viewDir, -uSunDir), 0.0, 1.0), 3.0);
-    float sss = clamp(vCrestHeight * 0.5 + 0.35, 0.0, 1.0) * (0.35 + backLight * 0.65);
-    vec3 waterBody = mix(uWaterDeep, uWaterShallow * 1.35, sss);
-
-    vec3 halfVec = normalize(uSunDir + viewDir);
-    float broadSpec = pow(max(0.0, dot(n, halfVec)), 72.0) * 0.55;
-    float tightGlitter = pow(max(0.0, dot(n, halfVec)), 420.0) * 3.2;
-
-    vec3 color = mix(waterBody, skyReflect, fresnel * 0.82);
-    color += uSunColor * (broadSpec + tightGlitter);
-
-    // Crisp white seafoam lace on crests
-    vec3 foamColor = mix(vec3(0.82, 0.92, 0.98), vec3(1.0), foamNoise);
-    color = mix(color, foamColor, clamp(crestMask * 0.68, 0.0, 0.78));
-
-    float horizonFog = 1.0 - exp(-dist * 0.00024);
-    color = mix(color, uSkyHorizon, clamp(horizonFog, 0.0, 0.94));
-
-    gl_FragColor = vec4(color, 0.96);
-  }
-`;
+let cachedWaterNormalMap: THREE.DataTexture | null = null;
 
 /**
- * Renders the dual-sided high-detail ocean surface, procedural PBR reflection environment,
- * underwater sun god-ray shafts, thermocline shimmer, seabed terrain, and submarine rim lights.
+ * Generates a mathematically seamless 512x512 tangent-space RGB normal map
+ * from 16 multi-directional ocean wave harmonics for Three.js `Water.js`.
+ */
+function getSeamlessWaterNormalMap(): THREE.DataTexture {
+  if (cachedWaterNormalMap) return cachedWaterNormalMap;
+
+  const size = 256;
+  const data = new Uint8Array(size * size * 4);
+  const waves: Array<{ nx: number; ny: number; amp: number; phase: number }> = [
+    { nx: 1, ny: 1, amp: 0.22, phase: 0.3 },
+    { nx: 2, ny: -1, amp: 0.18, phase: 1.4 },
+    { nx: 1, ny: 3, amp: 0.14, phase: 2.1 },
+    { nx: -3, ny: 2, amp: 0.12, phase: 0.8 },
+    { nx: 4, ny: 3, amp: 0.09, phase: 3.7 },
+    { nx: -5, ny: 4, amp: 0.075, phase: 1.9 },
+    { nx: 7, ny: -3, amp: 0.06, phase: 4.5 },
+    { nx: 6, ny: 8, amp: 0.05, phase: 2.6 },
+    { nx: -9, ny: 5, amp: 0.04, phase: 0.4 },
+    { nx: 11, ny: -7, amp: 0.032, phase: 5.1 },
+    { nx: -13, ny: -9, amp: 0.026, phase: 1.2 },
+    { nx: 16, ny: 11, amp: 0.02, phase: 3.0 },
+  ];
+
+  const twoPi = Math.PI * 2;
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      let dHdu = 0;
+      let dHdv = 0;
+      for (const w of waves) {
+        const arg = twoPi * (w.nx * u + w.ny * v) + w.phase;
+        const c = Math.cos(arg) * w.amp;
+        dHdu += c * w.nx;
+        dHdv += c * w.ny;
+      }
+      const vx = -dHdu * 0.42;
+      const vy = -dHdv * 0.42;
+      const vz = 1.0;
+      const invLen = 1 / Math.hypot(vx, vy, vz);
+
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round((vx * invLen * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round((vy * invLen * 0.5 + 0.5) * 255);
+      data[idx + 2] = Math.round((vz * invLen * 0.5 + 0.5) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  cachedWaterNormalMap = tex;
+  return tex;
+}
+
+/**
+ * Photorealistic Naval Ocean & Underwater Renderer:
+ * - Above water: Three.js `Sky` (Preetham Rayleigh/Mie atmosphere) + Three.js `Water` (real-time planar mirror reflections)
+ * - Real-time `PCFSoftShadowMap` directional sun shadows tracking the submarine
+ * - Underwater: Shimmering Snell's Window caustic surface canopy, volumetric god-rays, and caustic-lit 3D seamounts
  */
 export class OceanEnvironment {
   public readonly group = new THREE.Group();
-  private nearOceanMesh: THREE.Mesh;
-  private farOceanMesh: THREE.Mesh;
-  private oceanMaterial: THREE.ShaderMaterial;
-  private skyMesh: THREE.Mesh;
-  private skyMaterial: THREE.ShaderMaterial;
+  private sky: Sky;
+  private water: Water;
+  private underwaterCanopy: THREE.Mesh;
+  private underwaterCanopyMat: THREE.ShaderMaterial;
   private thermoclineMesh: THREE.Mesh;
   private seaFloorMesh: THREE.Mesh;
+  private floorMaterial: THREE.ShaderMaterial;
   private marineSnow: THREE.Points;
   private godRaysGroup: THREE.Group;
-  private sunLight: THREE.DirectionalLight;
+  public readonly sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
-  private subSpotlight: THREE.PointLight;
-  private subRimLight: THREE.DirectionalLight;
+  private subKeyLight: THREE.PointLight;
   private fog: THREE.FogExp2;
   private pmremGenerator: THREE.PMREMGenerator | null = null;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private sunDirection = new THREE.Vector3(0.4, 0.6, -0.7).normalize();
   private currentTimeOfDay: TimeOfDay = 'day';
 
   constructor(
     private readonly scene: THREE.Scene,
     renderer?: THREE.WebGLRenderer,
   ) {
-    this.fog = new THREE.FogExp2('#06425c', 0.0014);
+    this.fog = new THREE.FogExp2(0x88ccee, 0.00014);
     scene.fog = this.fog;
 
     if (renderer) {
@@ -270,169 +210,222 @@ export class OceanEnvironment {
       this.pmremGenerator.compileEquirectangularShader();
     }
 
-    // Main Sunlight, Sky Hemisphere & Dedicated Submarine Key/Rim Lights so dark hulls gleam underwater
-    this.sunLight = new THREE.DirectionalLight('#fffbeb', 3.0);
-    this.sunLight.position.set(300, 450, 220);
+    // 1. Real Shadow-Casting Sunlight + Hemisphere Fill + Underwater Hull Key Light
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 3.6);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 650;
+    const d = 140;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
 
-    this.hemiLight = new THREE.HemisphereLight('#8cd3f0', '#06263d', 1.25);
+    this.hemiLight = new THREE.HemisphereLight(0x93ddff, 0x0a4a6e, 1.45);
+    this.subKeyLight = new THREE.PointLight(0x38bdf8, 2.8, 180, 1.1);
 
-    this.subSpotlight = new THREE.PointLight('#38bdf8', 2.4, 140, 1.2);
-    this.subRimLight = new THREE.DirectionalLight('#67e8f9', 1.15);
-    this.subRimLight.position.set(-140, 90, 160);
+    this.group.add(this.sunLight, this.sunLight.target, this.hemiLight, this.subKeyLight);
 
-    this.group.add(this.sunLight, this.hemiLight, this.subSpotlight, this.subRimLight);
+    // 2. Official Three.js Preetham Physical Atmospheric Sky
+    this.sky = new Sky();
+    this.sky.scale.setScalar(16000);
+    this.group.add(this.sky);
 
-    // Sky Dome
-    const skyGeo = new THREE.SphereGeometry(9500, 36, 24);
-    this.skyMaterial = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
+    // 3. Official Three.js Planar-Reflection Ocean Water (Above-Water Surface)
+    const waterGeo = new THREE.PlaneGeometry(16000, 16000);
+    this.water = new Water(waterGeo, {
+      textureWidth: 512,
+      textureHeight: 512,
+      waterNormals: getSeamlessWaterNormalMap(),
+      sunDirection: this.sunDirection.clone(),
+      sunColor: 0xfffbeb,
+      waterColor: 0x004466,
+      distortionScale: 3.6,
+      fog: true,
+      alpha: 0.9,
+    });
+    this.water.rotation.x = -Math.PI / 2;
+    const waterMat = this.water.material as THREE.ShaderMaterial;
+    waterMat.transparent = true;
+    if (waterMat.uniforms.size) {
+      waterMat.uniforms.size.value = 3.2;
+    }
+    this.group.add(this.water);
+
+    // 4. Underwater Overhead Sunlit Caustic Canopy (Visible when camera dives underwater)
+    const canopyGeo = new THREE.PlaneGeometry(8000, 8000, 64, 64);
+    canopyGeo.rotateX(Math.PI / 2); // faces downward toward submerged camera
+    this.underwaterCanopyMat = new THREE.ShaderMaterial({
+      transparent: true,
+      side: THREE.DoubleSide,
       depthWrite: false,
       uniforms: {
-        uTopColor: { value: new THREE.Color('#0c4a82') },
-        uHorizonColor: { value: new THREE.Color('#8cd3f0') },
-        uSunDir: { value: new THREE.Vector3(0.4, 0.7, -0.3).normalize() },
-        uSunColor: { value: new THREE.Color('#fffbeb') },
+        uTime: { value: 0 },
+        uCameraPos: { value: new THREE.Vector3() },
+        uSunColor: { value: new THREE.Color(0xfffbeb) },
+        uWaterTint: { value: new THREE.Color(0x085e7d) },
       },
       vertexShader: /* glsl */ `
-        varying vec3 vDir;
+        uniform float uTime;
+        varying vec3 vWorld;
         void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          wp.y += sin(wp.x * 0.06 + uTime * 1.6) * 0.65 + cos(wp.z * 0.05 - uTime * 1.3) * 0.55;
+          vWorld = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform vec3 uTopColor;
-        uniform vec3 uHorizonColor;
-        uniform vec3 uSunDir;
+        uniform float uTime;
+        uniform vec3 uCameraPos;
         uniform vec3 uSunColor;
-        varying vec3 vDir;
+        uniform vec3 uWaterTint;
+        varying vec3 vWorld;
+
+        float causticPattern(vec2 uv, float t) {
+          vec2 p = uv * 0.08;
+          float c1 = sin(p.x * 3.1 + t * 1.7 + cos(p.y * 2.7 - t * 1.2));
+          float c2 = cos(p.x * 2.4 - t * 1.4 + sin(p.y * 3.5 + t * 1.9));
+          return pow(abs(c1 * c2), 2.5);
+        }
+
         void main() {
-          float h = clamp(vDir.y, 0.0, 1.0);
-          vec3 sky = mix(uHorizonColor, uTopColor, pow(h, 0.52));
-          vec3 d = normalize(vDir);
-          float sunDisc = smoothstep(0.9975, 0.9996, dot(d, uSunDir));
-          float sunHalo = pow(max(0.0, dot(d, uSunDir)), 18.0) * 0.42;
-          sky += uSunColor * (sunDisc * 3.2 + sunHalo);
-          gl_FragColor = vec4(sky, 1.0);
+          vec3 ray = normalize(vWorld - uCameraPos);
+          float snell = smoothstep(0.42, 0.82, ray.y);
+          float caust = causticPattern(vWorld.xz, uTime);
+          vec3 col = mix(uWaterTint * 0.85, uWaterTint * 2.1 + uSunColor * 0.55, snell);
+          col += uSunColor * caust * (0.22 + snell * 0.55);
+          float dist = length(vWorld - uCameraPos);
+          float fade = exp(-dist * 0.0009);
+          gl_FragColor = vec4(col, clamp(0.88 * fade, 0.0, 0.92));
         }
       `,
     });
-    this.skyMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
-    this.group.add(this.skyMesh);
+    this.underwaterCanopy = new THREE.Mesh(canopyGeo, this.underwaterCanopyMat);
+    this.underwaterCanopy.position.y = -0.15;
+    this.underwaterCanopy.visible = false;
+    this.group.add(this.underwaterCanopy);
 
-    // Shared Dual-Sided Ocean ShaderMaterial
-    this.oceanMaterial = new THREE.ShaderMaterial({
-      transparent: true,
-      side: THREE.DoubleSide,
-      uniforms: {
-        uTime: { value: 0 },
-        uWaveScale: { value: 1.0 },
-        uCameraPos: { value: new THREE.Vector3() },
-        uSunDir: { value: new THREE.Vector3(0.4, 0.7, -0.3).normalize() },
-        uSunColor: { value: new THREE.Color('#fffbeb') },
-        uSkyTop: { value: new THREE.Color('#0c4a82') },
-        uSkyHorizon: { value: new THREE.Color('#8cd3f0') },
-        uWaterShallow: { value: new THREE.Color('#087f96') },
-        uWaterDeep: { value: new THREE.Color('#031b33') },
-        uUnderwater: { value: 1.0 },
-      },
-      vertexShader: OCEAN_VERTEX_SHADER,
-      fragmentShader: OCEAN_FRAGMENT_SHADER,
-    });
-
-    // High-density inner ocean patch (fine vertex waves right around camera/sub) + wide outer horizon ocean
-    const nearGeo = new THREE.PlaneGeometry(2400, 2400, 200, 200);
-    nearGeo.rotateX(-Math.PI / 2);
-    this.nearOceanMesh = new THREE.Mesh(nearGeo, this.oceanMaterial);
-    this.nearOceanMesh.renderOrder = 2;
-
-    const farGeo = new THREE.RingGeometry(1180, 11000, 96, 24);
-    farGeo.rotateX(-Math.PI / 2);
-    this.farOceanMesh = new THREE.Mesh(farGeo, this.oceanMaterial);
-    this.farOceanMesh.renderOrder = 2;
-
-    this.group.add(this.nearOceanMesh, this.farOceanMesh);
-
-    // Volumetric Underwater Sun God-Ray Shafts
+    // 5. Volumetric Underwater Sun God-Ray Shafts
     this.godRaysGroup = new THREE.Group();
-    const rayGeo = new THREE.ConeGeometry(16, 135, 12, 1, true);
-    rayGeo.translate(0, -67.5, 0);
-    for (let i = 0; i < 14; i++) {
+    const rayGeo = new THREE.ConeGeometry(18, 160, 14, 1, true);
+    rayGeo.translate(0, -80, 0);
+    for (let i = 0; i < 16; i++) {
       const rayMat = new THREE.MeshBasicMaterial({
-        color: '#67e8f9',
+        color: 0x7dd3fc,
         transparent: true,
-        opacity: 0.042,
+        opacity: 0.048,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
       const ray = new THREE.Mesh(rayGeo, rayMat);
-      const angle = (i / 14) * Math.PI * 2;
-      const radius = 25 + (i % 4) * 32;
+      const angle = (i / 16) * Math.PI * 2;
+      const radius = 22 + (i % 4) * 38;
       ray.position.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
-      ray.rotation.z = 0.16;
+      ray.rotation.z = 0.18;
       ray.rotation.x = -0.12;
-      ray.scale.set(0.7 + (i % 3) * 0.45, 1.0, 0.7 + (i % 3) * 0.45);
       this.godRaysGroup.add(ray);
     }
     this.group.add(this.godRaysGroup);
 
-    // Subtle Thermocline Layer Plane
+    // 6. Thermocline Shimmer Sheet
     const thermoGeo = new THREE.PlaneGeometry(8000, 8000, 1, 1);
     thermoGeo.rotateX(-Math.PI / 2);
-    const thermoMat = new THREE.MeshBasicMaterial({
-      color: '#22d3ee',
-      transparent: true,
-      opacity: 0.038,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    this.thermoclineMesh = new THREE.Mesh(thermoGeo, thermoMat);
+    this.thermoclineMesh = new THREE.Mesh(
+      thermoGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.03,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
     this.thermoclineMesh.position.y = -105;
     this.group.add(this.thermoclineMesh);
 
-    // Sculpted Seabed Bathymetry Terrain
-    const floorGeo = new THREE.PlaneGeometry(10000, 10000, 80, 80);
+    // 7. Dramatic 3D Underwater Seamounts & Caustic-Illuminated Canyon Terrain
+    const floorGeo = new THREE.PlaneGeometry(9000, 9000, 110, 110);
     floorGeo.rotateX(-Math.PI / 2);
     const posAttr = floorGeo.attributes.position;
     if (posAttr) {
       for (let i = 0; i < posAttr.count; i++) {
         const vx = posAttr.getX(i);
         const vz = posAttr.getZ(i);
-        const ridge =
-          Math.sin(vx * 0.003) * Math.cos(vz * 0.003) * 22 +
-          Math.sin(vx * 0.011 + vz * 0.008) * 6;
-        posAttr.setY(i, ridge);
+        const seamount =
+          Math.sin(vx * 0.0035) * Math.cos(vz * 0.0035) * 48 +
+          Math.sin(vx * 0.009 + vz * 0.007) * 18 +
+          Math.cos(vx * 0.022 - vz * 0.019) * 5;
+        posAttr.setY(i, seamount);
       }
       floorGeo.computeVertexNormals();
     }
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: '#0e2439',
-      roughness: 0.9,
-      metalness: 0.08,
+
+    this.floorMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uBaseColor: { value: new THREE.Color(0x0d283d) },
+        uRidgeColor: { value: new THREE.Color(0x1b4965) },
+        uCausticColor: { value: new THREE.Color(0x38bdf8) },
+        uCameraPos: { value: new THREE.Vector3() },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorld;
+        varying vec3 vNorm;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorld = wp.xyz;
+          vNorm = normalize(normalMatrix * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uBaseColor;
+        uniform vec3 uRidgeColor;
+        uniform vec3 uCausticColor;
+        uniform vec3 uCameraPos;
+        varying vec3 vWorld;
+        varying vec3 vNorm;
+        void main() {
+          float upDot = clamp(vNorm.y, 0.0, 1.0);
+          vec3 rock = mix(uBaseColor * 0.65, uRidgeColor, pow(upDot, 1.5));
+          float c = sin(vWorld.x * 0.09 + uTime * 1.3) * cos(vWorld.z * 0.09 - uTime * 1.1);
+          float caustic = pow(max(0.0, c), 4.0) * upDot * 0.45;
+          vec3 col = rock + uCausticColor * caustic;
+          float dist = length(vWorld - uCameraPos);
+          col = mix(col, uBaseColor * 0.8, clamp(1.0 - exp(-dist * 0.0007), 0.0, 0.92));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
     });
-    this.seaFloorMesh = new THREE.Mesh(floorGeo, floorMat);
-    this.seaFloorMesh.position.y = -420;
+    this.seaFloorMesh = new THREE.Mesh(floorGeo, this.floorMaterial);
+    this.seaFloorMesh.position.y = -240;
     this.group.add(this.seaFloorMesh);
 
-    // Floating Underwater Marine Snow / Bioluminescent Plankton
-    const snowCount = 1100;
+    // 8. Underwater Plankton / Marine Snow
+    const snowCount = 1200;
     const snowPositions = new Float32Array(snowCount * 3);
     for (let i = 0; i < snowCount; i++) {
-      snowPositions[i * 3] = (Math.random() - 0.5) * 280;
-      snowPositions[i * 3 + 1] = -Math.random() * 340;
-      snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 280;
+      snowPositions[i * 3] = (Math.random() - 0.5) * 260;
+      snowPositions[i * 3 + 1] = -Math.random() * 320;
+      snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 260;
     }
     const snowGeo = new THREE.BufferGeometry();
     snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
-    const snowMat = new THREE.PointsMaterial({
-      color: '#bae6fd',
-      size: 0.55,
-      transparent: true,
-      opacity: 0.45,
-      depthWrite: false,
-    });
-    this.marineSnow = new THREE.Points(snowGeo, snowMat);
+    this.marineSnow = new THREE.Points(
+      snowGeo,
+      new THREE.PointsMaterial({
+        color: 0xdbeafe,
+        size: 0.48,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+      }),
+    );
     this.group.add(this.marineSnow);
 
     scene.add(this.group);
@@ -441,107 +434,64 @@ export class OceanEnvironment {
 
   setTimeOfDay(tod: TimeOfDay): void {
     this.currentTimeOfDay = tod;
-    const p = PALETTES[tod];
-    // Place sun slightly ahead-starboard in -Z North sky so hulls & waves catch dramatic rim highlights
-    const sunDir = new THREE.Vector3(
-      Math.cos(p.sunElevationRad) * 0.58,
-      Math.sin(p.sunElevationRad),
-      -Math.cos(p.sunElevationRad) * 0.81,
-    ).normalize();
+    const p = SKY_PRESETS[tod];
 
-    this.sunLight.position.copy(sunDir).multiplyScalar(700);
-    this.sunLight.color.copy(p.sunColor);
+    const phi = THREE.MathUtils.degToRad(90 - p.elevationDeg);
+    const theta = THREE.MathUtils.degToRad(p.azimuthDeg);
+    this.sunDirection.setFromSphericalCoords(1, phi, theta);
+
+    const skyUniforms = this.sky.material.uniforms;
+    skyUniforms.turbidity!.value = p.turbidity;
+    skyUniforms.rayleigh!.value = p.rayleigh;
+    skyUniforms.mieCoefficient!.value = p.mieCoefficient;
+    skyUniforms.mieDirectionalG!.value = p.mieDirectionalG;
+    (skyUniforms.sunPosition!.value as THREE.Vector3).copy(this.sunDirection);
+
+    const waterUniforms = (this.water.material as THREE.ShaderMaterial).uniforms;
+    (waterUniforms.sunDirection!.value as THREE.Vector3).copy(this.sunDirection).normalize();
+    (waterUniforms.sunColor!.value as THREE.Color).setHex(p.sunColor);
+    (waterUniforms.waterColor!.value as THREE.Color).setHex(p.waterColor);
+    waterUniforms.distortionScale!.value = p.distortionScale;
+
+    this.sunLight.color.setHex(p.sunColor);
     this.sunLight.intensity = p.sunIntensity;
-    this.hemiLight.color.copy(p.skyHorizon);
-    this.hemiLight.groundColor.copy(p.underwaterShallow);
-    this.hemiLight.intensity = p.ambientIntensity;
+    this.hemiLight.color.setHex(p.hemiSky);
+    this.hemiLight.groundColor.setHex(p.hemiGround);
+    this.hemiLight.intensity = p.hemiIntensity;
 
-    this.oceanMaterial.uniforms.uWaveScale!.value = p.waveScale;
-    (this.oceanMaterial.uniforms.uSunDir!.value as THREE.Vector3).copy(sunDir);
-    (this.oceanMaterial.uniforms.uSunColor!.value as THREE.Color).copy(p.sunColor);
-    (this.oceanMaterial.uniforms.uSkyTop!.value as THREE.Color).copy(p.skyTop);
-    (this.oceanMaterial.uniforms.uSkyHorizon!.value as THREE.Color).copy(p.skyHorizon);
-    (this.oceanMaterial.uniforms.uWaterShallow!.value as THREE.Color).copy(p.underwaterShallow);
-    (this.oceanMaterial.uniforms.uWaterDeep!.value as THREE.Color).copy(p.underwaterDeep);
+    (this.underwaterCanopyMat.uniforms.uSunColor!.value as THREE.Color).setHex(p.sunColor);
+    (this.underwaterCanopyMat.uniforms.uWaterTint!.value as THREE.Color).setHex(p.underwaterColor);
 
-    (this.skyMaterial.uniforms.uTopColor!.value as THREE.Color).copy(p.skyTop);
-    (this.skyMaterial.uniforms.uHorizonColor!.value as THREE.Color).copy(p.skyHorizon);
-    (this.skyMaterial.uniforms.uSunDir!.value as THREE.Vector3).copy(sunDir);
-    (this.skyMaterial.uniforms.uSunColor!.value as THREE.Color).copy(p.sunColor);
+    if (this.pmremGenerator) {
+      const envScene = new THREE.Scene();
+      const skyClone = new Sky();
+      skyClone.scale.setScalar(100);
+      const cu = skyClone.material.uniforms;
+      cu.turbidity!.value = p.turbidity;
+      cu.rayleigh!.value = p.rayleigh;
+      cu.mieCoefficient!.value = p.mieCoefficient;
+      cu.mieDirectionalG!.value = p.mieDirectionalG;
+      (cu.sunPosition!.value as THREE.Vector3).copy(this.sunDirection);
+      envScene.add(skyClone);
 
-    this.rebuildEnvironmentMap(p);
-  }
-
-  private rebuildEnvironmentMap(p: EnvironmentPalette): void {
-    if (!this.pmremGenerator) return;
-    const envScene = new THREE.Scene();
-    const envSky = new THREE.Mesh(
-      new THREE.SphereGeometry(80, 24, 16),
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        uniforms: {
-          uTop: { value: p.skyTop },
-          uMid: { value: p.skyHorizon },
-          uBot: { value: p.underwaterShallow },
-        },
-        vertexShader: /* glsl */ `
-          varying vec3 vPos;
-          void main() {
-            vPos = normalize(position);
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          uniform vec3 uTop;
-          uniform vec3 uMid;
-          uniform vec3 uBot;
-          varying vec3 vPos;
-          void main() {
-            vec3 col = vPos.y >= 0.0
-              ? mix(uMid, uTop, pow(vPos.y, 0.5))
-              : mix(uMid * 0.65, uBot, clamp(-vPos.y * 1.5, 0.0, 1.0));
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `,
-      }),
-    );
-    envScene.add(envSky);
-
-    if (this.envRenderTarget) {
-      this.envRenderTarget.dispose();
+      if (this.envRenderTarget) {
+        this.envRenderTarget.dispose();
+      }
+      this.envRenderTarget = this.pmremGenerator.fromScene(envScene, 0.02);
+      this.scene.environment = this.envRenderTarget.texture;
+      skyClone.geometry.dispose();
+      skyClone.material.dispose();
     }
-    this.envRenderTarget = this.pmremGenerator.fromScene(envScene, 0.03);
-    this.scene.environment = this.envRenderTarget.texture;
-    envSky.geometry.dispose();
-    (envSky.material as THREE.Material).dispose();
   }
 
   getWaveHeightAt(x: number, z: number, elapsedSec: number): number {
-    const scale = PALETTES[this.currentTimeOfDay].waveScale;
-    const w1 = this.sampleWaveY(x, z, 1.0, 0.35, 0.15 * scale, 72.0, 1.05, elapsedSec);
-    const w2 = this.sampleWaveY(x, z, 0.45, 0.9, 0.12 * scale, 38.0, 1.15, elapsedSec);
-    const w3 = this.sampleWaveY(x, z, -0.65, 0.55, 0.09 * scale, 19.0, 1.25, elapsedSec);
-    return w1 + w2 + w3;
-  }
-
-  private sampleWaveY(
-    x: number,
-    z: number,
-    dx: number,
-    dz: number,
-    steepness: number,
-    wavelength: number,
-    speed: number,
-    time: number,
-  ): number {
-    const len = Math.hypot(dx, dz) || 1;
-    const ndx = dx / len;
-    const ndz = dz / len;
-    const k = (Math.PI * 2) / wavelength;
-    const c = Math.sqrt(9.8 / k) * speed;
-    const f = k * (ndx * x + ndz * z - c * time);
-    const a = steepness / k;
-    return a * Math.sin(f);
+    const s = SKY_PRESETS[this.currentTimeOfDay].waveHeightScale;
+    return (
+      (Math.sin(x * 0.055 + elapsedSec * 1.45) * 0.42 +
+        Math.cos(z * 0.048 - elapsedSec * 1.25) * 0.38 +
+        Math.sin((x + z) * 0.09 + elapsedSec * 1.9) * 0.2) *
+      s
+    );
   }
 
   update(
@@ -552,69 +502,74 @@ export class OceanEnvironment {
     seaFloorDepthMeters: number,
     scene: THREE.Scene,
   ): void {
-    const p = PALETTES[this.currentTimeOfDay];
-    const isUnderwater = camera.position.y < 0.2;
+    const p = SKY_PRESETS[this.currentTimeOfDay];
+    const isUnderwater = camera.position.y < 0.35;
 
-    this.oceanMaterial.uniforms.uTime!.value = elapsedSec;
-    (this.oceanMaterial.uniforms.uCameraPos!.value as THREE.Vector3).copy(camera.position);
-    this.oceanMaterial.uniforms.uUnderwater!.value = isUnderwater ? 1.0 : 0.0;
+    const waterUniforms = (this.water.material as THREE.ShaderMaterial).uniforms;
+    waterUniforms.time!.value = elapsedSec * 0.85;
 
-    // Keep high-detail inner ocean & submarine key light locked smoothly around player submarine
-    const snapX = Math.round(focusAnchor.x / 24) * 24;
-    const snapZ = Math.round(focusAnchor.z / 24) * 24;
-    this.nearOceanMesh.position.set(snapX, 0, snapZ);
-    this.farOceanMesh.position.set(snapX, -0.08, snapZ);
-    this.skyMesh.position.set(camera.position.x, 0, camera.position.z);
+    this.underwaterCanopyMat.uniforms.uTime!.value = elapsedSec;
+    (this.underwaterCanopyMat.uniforms.uCameraPos!.value as THREE.Vector3).copy(camera.position);
+
+    this.floorMaterial.uniforms.uTime!.value = elapsedSec;
+    (this.floorMaterial.uniforms.uCameraPos!.value as THREE.Vector3).copy(camera.position);
+
+    // Keep shadow-casting sun & environment centered on player submarine
+    this.sunLight.position
+      .copy(focusAnchor)
+      .addScaledVector(this.sunDirection, 320);
+    this.sunLight.target.position.copy(focusAnchor);
+    this.sunLight.target.updateMatrixWorld();
+
+    this.subKeyLight.position.set(focusAnchor.x + 10, focusAnchor.y + 22, focusAnchor.z - 10);
+
+    const snapX = Math.round(focusAnchor.x / 64) * 64;
+    const snapZ = Math.round(focusAnchor.z / 64) * 64;
+    this.water.position.set(snapX, 0, snapZ);
+    this.underwaterCanopy.position.set(snapX, -0.1, snapZ);
+    this.sky.position.set(camera.position.x, 0, camera.position.z);
     this.thermoclineMesh.position.set(snapX, -thermoclineDepthMeters, snapZ);
-    this.seaFloorMesh.position.set(snapX, -seaFloorDepthMeters, snapZ);
+    this.seaFloorMesh.position.set(snapX, -Math.min(260, seaFloorDepthMeters), snapZ);
 
-    // Subtle top-down turquoise sunlight scatter on the submarine hull so details always shine
-    this.subSpotlight.position.set(focusAnchor.x + 8, focusAnchor.y + 24, focusAnchor.z - 10);
-    const shallowScatter = Math.max(0.45, 1.0 - Math.max(0, -focusAnchor.y) / 260);
-    this.subSpotlight.intensity = 2.6 * shallowScatter;
+    // Toggle seamlessly between Planar-Reflection Above-Water Ocean vs. Underwater Caustic World
+    this.water.visible = !isUnderwater;
+    this.sky.visible = !isUnderwater;
+    this.underwaterCanopy.visible = isUnderwater;
+    this.marineSnow.visible = isUnderwater;
+    this.godRaysGroup.visible = isUnderwater && camera.position.y > -180 && this.currentTimeOfDay !== 'night';
 
-    // Shimmering underwater sun god-rays near periscope/shallow depths
-    this.godRaysGroup.visible = isUnderwater && camera.position.y > -165 && this.currentTimeOfDay !== 'night';
     if (this.godRaysGroup.visible) {
       this.godRaysGroup.position.set(focusAnchor.x, 0, focusAnchor.z);
-      const depthFade = Math.max(0, 1 + camera.position.y / 165);
-      this.godRaysGroup.children.forEach((child, idx) => {
-        const mesh = child as THREE.Mesh;
-        const pulse = 0.65 + 0.35 * Math.sin(elapsedSec * 1.4 + idx * 1.1);
-        (mesh.material as THREE.MeshBasicMaterial).opacity = 0.038 * depthFade * pulse;
-      });
     }
 
-    this.marineSnow.visible = isUnderwater;
     if (isUnderwater) {
-      const boxSnapX = Math.floor(camera.position.x / 280) * 280 + 140;
-      const boxSnapZ = Math.floor(camera.position.z / 280) * 280 + 140;
+      const boxSnapX = Math.floor(camera.position.x / 260) * 260 + 130;
+      const boxSnapZ = Math.floor(camera.position.z / 260) * 260 + 130;
       this.marineSnow.position.set(boxSnapX, Math.sin(elapsedSec * 0.3) * 1.4, boxSnapZ);
-    }
 
-    if (isUnderwater) {
-      const depthRatio = Math.min(1, Math.max(0, -camera.position.y / 280));
-      const underwaterBg = p.underwaterShallow.clone().lerp(p.underwaterDeep, depthRatio);
-      scene.background = underwaterBg;
-      this.fog.color.copy(underwaterBg);
-      this.fog.density = 0.00115 + depthRatio * 0.00075;
-      this.skyMesh.visible = false;
+      const depthFactor = Math.min(1, Math.max(0, -camera.position.y / 300));
+      const uwCol = new THREE.Color(p.underwaterColor).lerp(new THREE.Color(0x020d1c), depthFactor * 0.72);
+      scene.background = uwCol;
+      this.fog.color.copy(uwCol);
+      // Crystal-clear underwater visibility so seamounts & distant ships/subs remain crisp!
+      this.fog.density = 0.00058 + depthFactor * 0.00045;
     } else {
-      scene.background = p.skyHorizon;
-      this.fog.color.copy(p.skyHorizon);
-      this.fog.density = 0.00018;
-      this.skyMesh.visible = true;
+      scene.background = null;
+      this.fog.color.setHex(p.hemiSky);
+      this.fog.density = this.currentTimeOfDay === 'storm' ? 0.00038 : 0.00011;
     }
   }
 
   dispose(): void {
-    this.nearOceanMesh.geometry.dispose();
-    this.farOceanMesh.geometry.dispose();
-    this.oceanMaterial.dispose();
-    this.skyMesh.geometry.dispose();
-    this.skyMaterial.dispose();
+    this.water.geometry.dispose();
+    (this.water.material as THREE.Material).dispose();
+    this.sky.geometry.dispose();
+    this.sky.material.dispose();
+    this.underwaterCanopy.geometry.dispose();
+    this.underwaterCanopyMat.dispose();
     this.thermoclineMesh.geometry.dispose();
     this.seaFloorMesh.geometry.dispose();
+    this.floorMaterial.dispose();
     this.marineSnow.geometry.dispose();
     if (this.envRenderTarget) {
       this.envRenderTarget.dispose();

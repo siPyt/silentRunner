@@ -222,6 +222,84 @@ function getFlightDeckTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function enableMeshShadows(group: THREE.Object3D): void {
+  group.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh) {
+      child.castShadow = true;
+      child.receiveShadow = true;
+    }
+  });
+}
+
+/**
+ * Generates a true 3D multi-station lofted ship hull BufferGeometry with a sharp raked
+ * Atlantic clipper bow, flared deck sheer, curved bilge, and cruiser transom.
+ */
+function createLoftedNavalHull(
+  length: number,
+  beam: number,
+  yBottom: number,
+  yTop: number,
+  bowRakeMeters: number,
+): THREE.BufferGeometry {
+  const zSegs = 32;
+  const vSegs = 10; // keel -> starboard rail, mirrored for port
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const hw = beam / 2;
+
+  // Build ring of (2 * vSegs + 1) vertices per axial station
+  const ringStride = vSegs * 2 + 1;
+  for (let iz = 0; iz <= zSegs; iz++) {
+    const tz = iz / zSegs; // 0 = stern (-L/2), 1 = bow (+L/2)
+    // Beam envelope along Z: tucked stern (0.72), full midbody (1.0), knife-sharp bow (0.0)
+    let beamEnv = 1.0;
+    if (tz < 0.22) {
+      const k = tz / 0.22;
+      beamEnv = 0.68 + 0.32 * Math.sin(k * (Math.PI / 2));
+    } else if (tz > 0.56) {
+      const k = (tz - 0.56) / 0.44;
+      beamEnv = Math.pow(Math.max(0, 1 - k), 0.78);
+    }
+
+    // Sheer rise toward the bow
+    const bowSheer = tz > 0.62 ? Math.pow((tz - 0.62) / 0.38, 1.6) * (yTop > 0 ? 1.4 : 0) : 0;
+
+    for (let ir = -vSegs; ir <= vSegs; ir++) {
+      const side = Math.sign(ir);
+      const u = Math.abs(ir) / vSegs; // 0 = keel centerline, 1 = deck gunwale rail
+      const heightFrac = Math.pow(u, 0.85);
+      const y = yBottom + (yTop + bowSheer - yBottom) * heightFrac;
+
+      // Flare wider near top of freeboard, narrower near keel
+      const sectionFlare = 0.62 + 0.38 * Math.sin(u * (Math.PI / 2));
+      // Bow rakes forward from waterline/keel up to deck nose!
+      const rakeOffset = tz > 0.68 ? ((tz - 0.68) / 0.32) * bowRakeMeters * heightFrac : 0;
+      const z = (tz - 0.5) * length + rakeOffset;
+      const x = side * hw * beamEnv * sectionFlare * (u === 0 ? 0 : 1);
+
+      positions.push(x, y, z);
+    }
+  }
+
+  for (let iz = 0; iz < zSegs; iz++) {
+    for (let ir = 0; ir < ringStride - 1; ir++) {
+      const a = iz * ringStride + ir;
+      const b = a + 1;
+      const c = (iz + 1) * ringStride + ir;
+      const d = c + 1;
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 /**
  * Creates a smooth NACA-0018 symmetrical hydrofoil extrusion (chord along Z, span along Y).
  */
@@ -546,6 +624,7 @@ export function buildSubmarineMesh(classId: SubmarineClassId): SubmarineRig {
     propeller.add(blade);
   }
   root.add(propeller);
+  enableMeshShadows(root);
 
   return { root, propeller, periscopeMast, divePlanes, rudderFin };
 }
@@ -621,7 +700,7 @@ export function buildVesselMesh(blueprintId: VesselBlueprintId): VesselRig {
     return { root };
   }
 
-  // Lofted multi-station flared-bow naval hull builder
+  // True 3D Multi-Station Lofted Raked-Bow Naval Hull Builder
   const addDetailedShipHull = (
     length: number,
     beam: number,
@@ -634,83 +713,58 @@ export function buildVesselMesh(blueprintId: VesselBlueprintId): VesselRig {
     const hw = beam / 2;
     const hl = length / 2;
 
-    const deckShape = new THREE.Shape();
-    deckShape.moveTo(-hw * 0.72, -hl);
-    deckShape.lineTo(hw * 0.72, -hl);
-    deckShape.quadraticCurveTo(hw, -hl * 0.65, hw, -hl * 0.15);
-    deckShape.lineTo(hw, hl * 0.44);
-    deckShape.quadraticCurveTo(hw * 0.78, hl * 0.8, 0, hl);
-    deckShape.quadraticCurveTo(-hw * 0.78, hl * 0.8, -hw, hl * 0.44);
-    deckShape.lineTo(-hw, -hl * 0.15);
-    deckShape.quadraticCurveTo(-hw, -hl * 0.65, -hw * 0.72, -hl);
-    deckShape.closePath();
-
-    // Upper flared freeboard hull
-    const upperGeo = new THREE.ExtrudeGeometry(deckShape, {
-      depth: freeboard,
-      bevelEnabled: true,
-      bevelSegments: 2,
-      bevelSize: 0.28,
-      bevelThickness: 0.25,
-    });
-    upperGeo.rotateX(Math.PI / 2);
-    upperGeo.translate(0, freeboard, 0);
+    // 1. Lofted flared upper hull (waterline 0 -> sheer rail +freeboard)
+    const upperGeo = createLoftedNavalHull(length, beam, -0.1, freeboard, length * 0.055);
     const upperMat = new THREE.MeshPhysicalMaterial({
       color: hullColor,
-      roughness: 0.46,
-      metalness: 0.34,
-      clearcoat: 0.38,
+      roughness: 0.42,
+      metalness: 0.36,
+      clearcoat: 0.45,
+      side: THREE.DoubleSide,
     });
     root.add(new THREE.Mesh(upperGeo, upperMat));
 
-    // Black boot-topping waterline stripe
-    const bootGeo = new THREE.ExtrudeGeometry(deckShape, {
-      depth: 0.75,
-      bevelEnabled: false,
-    });
-    bootGeo.rotateX(Math.PI / 2);
-    bootGeo.scale(1.01, 1, 1.005);
-    bootGeo.translate(0, 0.45, 0);
-    root.add(
-      new THREE.Mesh(
-        bootGeo,
-        new THREE.MeshStandardMaterial({ color: '#090d16', roughness: 0.6 }),
-      ),
-    );
-
-    // Lower anti-fouling red underwater hull
-    const lowerGeo = new THREE.ExtrudeGeometry(deckShape, {
-      depth: draft,
-      bevelEnabled: false,
-    });
-    lowerGeo.rotateX(Math.PI / 2);
-    lowerGeo.scale(0.95, 1, 0.97);
+    // 2. Lofted anti-fouling lower underwater hull (-draft -> waterline 0)
+    const lowerGeo = createLoftedNavalHull(length * 0.98, beam * 0.94, -draft, 0.15, length * 0.015);
     root.add(
       new THREE.Mesh(
         lowerGeo,
-        new THREE.MeshStandardMaterial({ color: '#7c1d23', roughness: 0.62, metalness: 0.22 }),
+        new THREE.MeshStandardMaterial({
+          color: '#7c1d23',
+          roughness: 0.58,
+          metalness: 0.24,
+          side: THREE.DoubleSide,
+        }),
       ),
     );
 
     if (hasBulbousBow) {
       const bulb = new THREE.Mesh(
-        new THREE.CapsuleGeometry(beam * 0.13, length * 0.08, 8, 14),
-        new THREE.MeshStandardMaterial({ color: '#7c1d23', roughness: 0.58 }),
+        new THREE.CapsuleGeometry(beam * 0.12, length * 0.08, 10, 16),
+        new THREE.MeshStandardMaterial({ color: '#7c1d23', roughness: 0.55 }),
       );
       bulb.rotateX(Math.PI / 2);
-      bulb.position.set(0, -draft * 0.55, hl * 0.96);
+      bulb.position.set(0, -draft * 0.52, hl * 0.96);
       root.add(bulb);
     }
 
-    // Weather Deck surface
-    const deckGeo = new THREE.ExtrudeGeometry(deckShape, { depth: 0.22, bevelEnabled: false });
+    // 3. Fitted Weather Deck Cap
+    const deckShape = new THREE.Shape();
+    deckShape.moveTo(-hw * 0.68, -hl * 0.98);
+    deckShape.lineTo(hw * 0.68, -hl * 0.98);
+    deckShape.quadraticCurveTo(hw * 0.98, -hl * 0.5, hw * 0.98, hl * 0.35);
+    deckShape.quadraticCurveTo(hw * 0.65, hl * 0.85, 0, hl * 1.05);
+    deckShape.quadraticCurveTo(-hw * 0.65, hl * 0.85, -hw * 0.98, hl * 0.35);
+    deckShape.quadraticCurveTo(-hw * 0.98, -hl * 0.5, -hw * 0.68, -hl * 0.98);
+    deckShape.closePath();
+
+    const deckGeo = new THREE.ExtrudeGeometry(deckShape, { depth: 0.25, bevelEnabled: false });
     deckGeo.rotateX(Math.PI / 2);
-    deckGeo.scale(0.96, 1, 0.97);
-    deckGeo.translate(0, freeboard + 0.28, 0);
+    deckGeo.translate(0, freeboard + 0.12, 0);
     root.add(
       new THREE.Mesh(
         deckGeo,
-        new THREE.MeshStandardMaterial({ color: deckColor, roughness: 0.78 }),
+        new THREE.MeshStandardMaterial({ color: deckColor, roughness: 0.76 }),
       ),
     );
 

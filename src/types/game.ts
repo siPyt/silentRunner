@@ -2,6 +2,8 @@
  * Core Domain Types for Silent Running — Modern 3D Submarine Combat
  */
 
+export type TheaterDomain = 'naval' | 'space';
+
 export type SubmarineClassId = 'virginia' | 'seawolf' | 'astute';
 
 export type GameMode = 'open_world' | 'ww3_mission' | 'sandbox';
@@ -95,6 +97,8 @@ export interface PlayerSubmarineState {
   hullIntegrity: number;
   maxHullIntegrity: number;
   silentRunning: boolean;
+  cloaked: boolean;
+  cloakEnergyPct: number;
   cavitating: boolean;
   periscopeRaised: boolean;
   radiatedNoiseDb: number;
@@ -216,8 +220,24 @@ export interface CombatEvent {
   severity: 'info' | 'warning' | 'critical' | 'success';
 }
 
+export interface PlanetVisualConfig {
+  planetName: string;
+  primaryColor: string;
+  secondaryColor: string;
+  atmosphereColor: string;
+  hasRings?: boolean;
+  ringColor?: string;
+  moons: Array<{
+    name: string;
+    colonyName: string;
+    color: string;
+    radius: number;
+  }>;
+}
+
 export interface TheaterSector {
   readonly id: string;
+  readonly domain?: TheaterDomain;
   readonly name: string;
   readonly subtitle: string;
   readonly coordinatesLabel: string;
@@ -226,6 +246,8 @@ export interface TheaterSector {
   readonly defaultTimeOfDay: TimeOfDay;
   readonly shippingDensity: 'moderate' | 'heavy' | 'warzone';
   readonly description: string;
+  readonly orbitAuLabel?: string;
+  readonly planetVisual?: PlanetVisualConfig;
 }
 
 export interface MissionObjective {
@@ -240,6 +262,7 @@ export interface MissionObjective {
 
 export interface WW3MissionDefinition {
   readonly id: string;
+  readonly domain?: TheaterDomain;
   readonly codeName: string;
   readonly title: string;
   readonly theaterId: string;
@@ -268,6 +291,7 @@ export interface SandboxSettings {
 }
 
 export interface WorldSnapshot {
+  domain: TheaterDomain;
   mode: GameMode;
   missionId?: string;
   sector: TheaterSector;

@@ -22,7 +22,8 @@ export const PeriscopeOverlay: React.FC<PeriscopeOverlayProps> = ({
   onToggleSensorMode,
   onSnapToTarget,
 }) => {
-  const submergedTooDeep = snapshot.player.depthMeters > 22.5;
+  const isSpace = snapshot.domain === 'space';
+  const submergedTooDeep = !isSpace && snapshot.player.depthMeters > 22.5;
   const accent = sensorMode === 'flir' ? '#4ade80' : '#38bdf8';
 
   return (
@@ -89,8 +90,9 @@ export const PeriscopeOverlay: React.FC<PeriscopeOverlayProps> = ({
             fontWeight: 700,
           }}
         >
-          AN/BVS-1 PHOTONIC MAST • BRG {String(Math.round(bearingDeg)).padStart(3, '0')}° •{' '}
-          {zoom}X {sensorMode === 'flir' ? 'FLIR IR' : 'DAYLIGHT'}
+          {isSpace ? 'ORBITAL IR TELESCOPE' : 'AN/BVS-1 PHOTONIC MAST'} • BRG{' '}
+          {String(Math.round(bearingDeg)).padStart(3, '0')}° • {zoom}X{' '}
+          {sensorMode === 'flir' ? 'FLIR IR' : 'OPTICAL'}
         </div>
       </div>
 
