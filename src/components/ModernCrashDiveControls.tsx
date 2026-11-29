@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { forwardRef, useImperativeHandle, useRef } from 'react';
 import type { ProjectedVesselMarker } from '@/game/renderer/SubmarineSceneController';
 import type { ThrottleSetting, WorldSnapshot } from '@/types/game';
 
@@ -649,19 +649,41 @@ export const CornerMiniSonar: React.FC<CornerMiniSonarProps> = ({ snapshot, onEx
 };
 
 /**
- * 5. Floating 3D Target Reticles & Off-Screen Edge Arrows (Tap any marker to Lock!)
+ * 5. Periscope / Optics 60-FPS Target Brackets, Ship Info & Life Bars
+ * (Rendered ONLY in Periscope / Optics Scope — 3D Mode stays 100% pure ships with zero HUD clutter!)
  */
+export interface FloatingTargetMarkersHandle {
+  syncPositions: (markers: ProjectedVesselMarker[]) => void;
+}
+
 interface FloatingTargetOverlayProps {
   markers: ProjectedVesselMarker[];
   onSelectTarget: (id: string) => void;
   onSelectLandTarget?: (id: string) => void;
 }
 
-export const FloatingTargetMarkers: React.FC<FloatingTargetOverlayProps> = ({
-  markers,
-  onSelectTarget,
-  onSelectLandTarget,
-}) => {
+export const FloatingTargetMarkers = forwardRef<
+  FloatingTargetMarkersHandle,
+  FloatingTargetOverlayProps
+>(({ markers, onSelectTarget, onSelectLandTarget }, ref) => {
+  const nodeMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      syncPositions: (liveMarkers: ProjectedVesselMarker[]) => {
+        for (const m of liveMarkers) {
+          const el = nodeMapRef.current.get(m.id);
+          if (el) {
+            el.style.transform = `translate3d(${m.xPx.toFixed(1)}px, ${m.yPx.toFixed(1)}px, 0) translate(-50%, -50%)`;
+            el.style.opacity = m.onScreen ? '0.98' : '0.74';
+          }
+        }
+      },
+    }),
+    [],
+  );
+
   return (
     <div style={{ position: 'absolute', inset: 0, zIndex: 6, pointerEvents: 'none' }}>
       {markers.map((m) => {
@@ -678,10 +700,19 @@ export const FloatingTargetMarkers: React.FC<FloatingTargetOverlayProps> = ({
               : m.category === 'civilian'
                 ? '#fbbf24'
                 : '#fb7185';
+        const lifeColor =
+          m.hullPct > 60 ? '#4ade80' : m.hullPct > 30 ? '#fbbf24' : '#ef4444';
 
         return (
           <div
             key={m.id}
+            ref={(el) => {
+              if (el) {
+                nodeMapRef.current.set(m.id, el);
+              } else {
+                nodeMapRef.current.delete(m.id);
+              }
+            }}
             className="sr-pointer-auto"
             onClick={(e) => {
               e.stopPropagation();
@@ -693,21 +724,22 @@ export const FloatingTargetMarkers: React.FC<FloatingTargetOverlayProps> = ({
             }}
             style={{
               position: 'absolute',
-              left: m.xPx,
-              top: m.yPx,
-              transform: 'translate(-50%, -50%)',
+              left: 0,
+              top: 0,
+              transform: `translate3d(${m.xPx.toFixed(1)}px, ${m.yPx.toFixed(1)}px, 0) translate(-50%, -50%)`,
+              willChange: 'transform',
               cursor: 'pointer',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              opacity: m.onScreen ? 0.96 : 0.72,
+              opacity: m.onScreen ? 0.98 : 0.74,
             }}
           >
-            {/* Tactical Diamond / Nuclear Reticle */}
+            {/* Tactical Periscope Target Bracket */}
             <div
               style={{
-                width: m.isSelected ? 26 : 18,
-                height: m.isSelected ? 26 : 18,
+                width: m.isSelected ? 28 : 20,
+                height: m.isSelected ? 28 : 20,
                 border: `2px solid ${color}`,
                 borderRadius: m.isLandTarget ? '50%' : 0,
                 transform: m.isLandTarget ? 'none' : 'rotate(45deg)',
@@ -715,17 +747,20 @@ export const FloatingTargetMarkers: React.FC<FloatingTargetOverlayProps> = ({
                 background: m.isSelected
                   ? m.isLandTarget
                     ? 'rgba(249, 115, 22, 0.25)'
-                    : 'rgba(0, 229, 255, 0.14)'
+                    : 'rgba(0, 229, 255, 0.16)'
                   : 'transparent',
               }}
             />
+
+            {/* Periscope Target Info + Always-Visible LIFE Bar */}
             <div
               className="sr-mono"
               style={{
-                marginTop: 5,
-                padding: '2px 6px',
-                borderRadius: 4,
-                background: 'rgba(2, 10, 22, 0.82)',
+                marginTop: 6,
+                padding: '4px 8px',
+                minWidth: m.isLandTarget ? 120 : 148,
+                borderRadius: 5,
+                background: 'rgba(2, 10, 22, 0.88)',
                 border: `1px solid ${color}`,
                 color: '#f8fafc',
                 fontSize: 9.5,
@@ -733,30 +768,53 @@ export const FloatingTargetMarkers: React.FC<FloatingTargetOverlayProps> = ({
                 textAlign: 'center',
               }}
             >
-              <span style={{ color, fontWeight: 700 }}>
-                {m.onScreen ? '' : '◄ '}
-                {m.label}
-              </span>{' '}
-              • {(m.rangeMeters / 1000).toFixed(2)}km
-              {m.isSelected && (
-                <div
-                  style={{
-                    marginTop: 2,
-                    width: '100%',
-                    height: 3,
-                    background: 'rgba(255,255,255,0.18)',
-                    borderRadius: 2,
-                  }}
-                >
+              <div>
+                <span style={{ color, fontWeight: 700 }}>
+                  {m.onScreen ? '' : '◄ '}
+                  {m.label}
+                </span>{' '}
+                • {(m.rangeMeters / 1000).toFixed(2)}km
+              </div>
+
+              {!m.isLandTarget && (
+                <>
                   <div
                     style={{
-                      width: `${m.hullPct}%`,
-                      height: '100%',
-                      background: m.hullPct < 35 ? '#ef4444' : '#4ade80',
-                      borderRadius: 2,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      fontSize: 8.8,
+                      color: '#cbd5e1',
+                      marginTop: 2,
                     }}
-                  />
-                </div>
+                  >
+                    <span>
+                      {m.classLabel} • {m.speedKnots.toFixed(0)}KT
+                    </span>
+                    <span style={{ color: lifeColor, fontWeight: 700 }}>
+                      LIFE {m.hullPct}%
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      marginTop: 3,
+                      width: '100%',
+                      height: 4.5,
+                      background: 'rgba(255,255,255,0.16)',
+                      borderRadius: 3,
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${m.hullPct}%`,
+                        height: '100%',
+                        background: lifeColor,
+                        borderRadius: 3,
+                      }}
+                    />
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -764,4 +822,5 @@ export const FloatingTargetMarkers: React.FC<FloatingTargetOverlayProps> = ({
       })}
     </div>
   );
-};
+});
+FloatingTargetMarkers.displayName = 'FloatingTargetMarkers';

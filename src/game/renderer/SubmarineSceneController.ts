@@ -5,6 +5,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { EffectsManager } from '@/game/renderer/EffectsManager';
+import { VESSEL_BLUEPRINTS } from '@/game/data/vessels';
+import { shortestAngleDeltaDeg } from '@/game/physics';
 import { modelAssetLoader } from '@/game/renderer/ModelAssetLoader';
 import {
   buildProjectileMesh,
@@ -35,7 +37,13 @@ export interface ProjectedVesselMarker {
   id: string;
   label: string;
   subLabel: string;
+  classLabel?: string;
   rangeMeters: number;
+  bearingDeg: number;
+  speedKnots: number;
+  headingDeg: number;
+  hull: number;
+  maxHull: number;
   hullPct: number;
   tdcPct: number;
   category: VesselCategory;
@@ -155,6 +163,7 @@ export class SubmarineSceneController {
   private resizeObserver: ResizeObserver;
   private onPickVessel?: (vesselId: string) => void;
   private onPickLandTarget?: (landTargetId: string) => void;
+  private onMarkersFrame?: (markers: ProjectedVesselMarker[]) => void;
 
   constructor(
     private readonly container: HTMLElement,
@@ -173,7 +182,8 @@ export class SubmarineSceneController {
 
     const initW = Math.max(1, container.clientWidth || window.innerWidth || 800);
     const initH = Math.max(1, container.clientHeight || window.innerHeight || 600);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    // Cap DPR at 1.75 & MSAA at 4x + half-res Bloom so laptops & mobile hold a locked 60 FPS!
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(44, initW / initH, 0.5, 18000);
@@ -192,8 +202,8 @@ export class SubmarineSceneController {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // 64-Bit Floating-Point Multi-Sampled RenderTarget (RGBA16F + up to 8x Hardware MSAA)
-    const maxSamples = Math.min(8, this.renderer.capabilities.maxSamples || 4);
+    // 64-Bit Floating-Point Multi-Sampled RenderTarget (RGBA16F + 4x Hardware MSAA)
+    const maxSamples = Math.min(4, this.renderer.capabilities.maxSamples || 4);
     const pixelW = Math.max(1, Math.floor(initW * dpr));
     const pixelH = Math.max(1, Math.floor(initH * dpr));
     this.hdrTarget = new THREE.WebGLRenderTarget(pixelW, pixelH, {
@@ -210,7 +220,7 @@ export class SubmarineSceneController {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
 
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(pixelW, pixelH),
+      new THREE.Vector2(Math.max(1, Math.floor(pixelW * 0.5)), Math.max(1, Math.floor(pixelH * 0.5))),
       domain === 'space' ? 0.44 : 0.34,
       0.28,
       0.92,
@@ -282,6 +292,10 @@ export class SubmarineSceneController {
     this.periscopeElevationDeg = 0;
   }
 
+  setMarkersFrameListener(listener?: (markers: ProjectedVesselMarker[]) => void): void {
+    this.onMarkersFrame = listener;
+  }
+
   getProjectedMarkers(): ProjectedVesselMarker[] {
     return this.lastProjectedMarkers;
   }
@@ -301,7 +315,7 @@ export class SubmarineSceneController {
   private handleResize(): void {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
     const pixelW = Math.max(1, Math.floor(w * dpr));
     const pixelH = Math.max(1, Math.floor(h * dpr));
 
@@ -311,7 +325,7 @@ export class SubmarineSceneController {
     this.renderer.setSize(w, h);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
-    this.bloomPass.resolution.set(pixelW, pixelH);
+    this.bloomPass.resolution.set(Math.max(1, Math.floor(pixelW * 0.5)), Math.max(1, Math.floor(pixelH * 0.5)));
     (this.casPass.uniforms.uTexel!.value as THREE.Vector2).set(1 / pixelW, 1 / pixelH);
   }
 
@@ -988,24 +1002,31 @@ export class SubmarineSceneController {
         );
         this.camera.lookAt(sPos.x, isSpace ? sPos.y + 4 : Math.max(4, sPos.y + 8), sPos.z);
       } else {
-        this.updateOrbitCamera(playerWorldPos, playerHeadingRad);
+        this.updateOrbitCamera(playerWorldPos, playerHeadingRad, snapshot.elapsedSec, isSpace);
       }
     } else {
-      this.updateOrbitCamera(playerWorldPos, playerHeadingRad);
+      this.updateOrbitCamera(playerWorldPos, playerHeadingRad, snapshot.elapsedSec, isSpace);
     }
 
-    // Apply seismic nuclear shockwave camera shake
+    // Apply smooth damped low-frequency blast heave (zero white-noise pixel jitter!)
     if (this.cameraShakeTimer > 0) {
       this.cameraShakeTimer = Math.max(0, this.cameraShakeTimer - dt);
-      const mag = (this.cameraShakeTimer / 3.2) * 2.4;
-      this.camera.position.x += (Math.random() - 0.5) * mag;
-      this.camera.position.y += (Math.random() - 0.5) * mag;
+      const mag = Math.pow(this.cameraShakeTimer / 2.6, 1.5) * 1.15;
+      const t = snapshot.elapsedSec;
+      this.camera.position.x += Math.sin(t * 24.0) * mag * 0.55;
+      this.camera.position.y += Math.cos(t * 19.5) * mag;
     }
 
     this.camera.updateMatrixWorld();
-    this.computeProjectedVesselMarkers(snapshot);
+    if (this.viewMode === 'periscope') {
+      this.computeProjectedVesselMarkers(snapshot);
+      this.onMarkersFrame?.(this.lastProjectedMarkers);
+    } else if (this.lastProjectedMarkers.length > 0) {
+      this.lastProjectedMarkers = [];
+      this.onMarkersFrame?.(this.lastProjectedMarkers);
+    }
 
-    // 7. Update Environment & Render via EffectComposer (N8AO SSAO + SMAA + Mipmap Bloom + ACES)
+    // 7. Update Environment & Render via EffectComposer (RGBA16F + 4x MSAA + Half-Res Bloom + ACES + CAS)
     this.effects.update(dt, this.camera);
     if (isSpace && this.spaceEnv) {
       this.spaceEnv.update(
@@ -1035,9 +1056,19 @@ export class SubmarineSceneController {
     const h = Math.max(1, this.container.clientHeight);
     const markers: ProjectedVesselMarker[] = [];
     const projVec = new THREE.Vector3();
+    const scopeBrg = this.getPeriscopeBearingDeg();
+    let bestCrosshairId: string | null = null;
+    let bestCrosshairErr = 2.8;
 
     for (const v of snapshot.vessels) {
       if (v.destroyed || !v.detected) continue;
+
+      const brgErr = Math.abs(shortestAngleDeltaDeg(scopeBrg, v.bearingDeg));
+      if (brgErr < bestCrosshairErr) {
+        bestCrosshairErr = brgErr;
+        bestCrosshairId = v.id;
+      }
+
       const elevationOffset =
         snapshot.domain === 'space'
           ? -v.depthMeters + 12
@@ -1056,9 +1087,9 @@ export class SubmarineSceneController {
         screenY = h * 0.52;
       }
 
-      const marginX = 52;
-      const marginYTop = 92;
-      const marginYBot = 175;
+      const marginX = 58;
+      const marginYTop = 108;
+      const marginYBot = 178;
       const onScreen =
         inFront &&
         screenX >= marginX &&
@@ -1068,13 +1099,20 @@ export class SubmarineSceneController {
 
       const clampedX = Math.max(marginX, Math.min(w - marginX, screenX));
       const clampedY = Math.max(marginYTop, Math.min(h - marginYBot, screenY));
+      const bp = VESSEL_BLUEPRINTS[v.blueprintId];
 
       markers.push({
         id: v.id,
         label: v.classified ? v.name : `CONTACT ${v.id.slice(-3)}`,
         subLabel: v.classified ? v.hullNumber : `${Math.round(v.sonarQuality)}% SOLUTION`,
+        classLabel: v.classified ? bp?.classification ?? v.category.toUpperCase() : v.category.toUpperCase(),
         rangeMeters: v.rangeMeters,
-        hullPct: Math.round((v.hull / v.maxHull) * 100),
+        bearingDeg: v.bearingDeg,
+        speedKnots: v.speedKnots,
+        headingDeg: v.headingDeg,
+        hull: Math.max(0, Math.round(v.hull)),
+        maxHull: Math.max(1, Math.round(v.maxHull)),
+        hullPct: Math.max(0, Math.round((v.hull / Math.max(1, v.maxHull)) * 100)),
         tdcPct: Math.round(v.sonarQuality),
         category: v.category,
         isSelected: snapshot.selectedTargetId === v.id,
@@ -1085,19 +1123,24 @@ export class SubmarineSceneController {
       });
     }
 
-    // Also project Strategic Mainland Cities / Bases & Space Moon / Earth Colony Targets!
+    // Auto-lock onto ship centered in the Periscope / Optics crosshair so Info & Life immediately show!
+    if (bestCrosshairId && snapshot.selectedTargetId !== bestCrosshairId) {
+      this.onPickVessel?.(bestCrosshairId);
+    }
+
+    // Also project Strategic Mainland Cities / Bases & Space Moon / Earth Colony Targets in Periscope!
     for (const lt of snapshot.landTargets) {
       projVec.set(lt.position.x, lt.position.y + (snapshot.domain === 'space' ? 24 : 85), lt.position.z);
       projVec.project(this.camera);
 
       const inFront = projVec.z > -1 && projVec.z < 1;
-      if (!inFront) continue; // Only display strategic horizon markers when facing them so HUD stays clean
+      if (!inFront) continue;
 
       const screenX = (projVec.x * 0.5 + 0.5) * w;
       const screenY = (-projVec.y * 0.5 + 0.5) * h;
-      const marginX = 52;
-      const marginYTop = 88;
-      const marginYBot = 175;
+      const marginX = 58;
+      const marginYTop = 108;
+      const marginYBot = 178;
       if (
         screenX < marginX ||
         screenX > w - marginX ||
@@ -1116,7 +1159,13 @@ export class SubmarineSceneController {
         id: lt.id,
         label: `☢ ${lt.name}`,
         subLabel: lt.destroyed ? 'CRATERED' : lt.categoryLabel,
+        classLabel: lt.categoryLabel,
         rangeMeters: dist,
+        bearingDeg: 0,
+        speedKnots: 0,
+        headingDeg: 0,
+        hull: lt.destroyed ? 0 : 1000,
+        maxHull: 1000,
         hullPct: lt.destroyed ? 0 : 100,
         tdcPct: 100,
         category: 'warship',
@@ -1133,16 +1182,29 @@ export class SubmarineSceneController {
     this.lastProjectedMarkers = markers;
   }
 
-  private updateOrbitCamera(anchor: THREE.Vector3, subHeadingRad: number): void {
+  private updateOrbitCamera(
+    anchor: THREE.Vector3,
+    subHeadingRad: number,
+    elapsedSec = 0,
+    isSpace = false,
+  ): void {
     const backAngle = subHeadingRad + this.orbitYawRad;
     const horizDist = Math.cos(this.orbitPitchRad) * this.orbitDistance;
     const vertOffset = Math.sin(this.orbitPitchRad) * this.orbitDistance;
 
-    this.camera.position.set(
-      anchor.x - Math.sin(backAngle) * horizDist,
-      anchor.y + vertOffset + 3.5,
-      anchor.z + Math.cos(backAngle) * horizDist,
-    );
+    const camX = anchor.x - Math.sin(backAngle) * horizDist;
+    let camY = anchor.y + vertOffset + 3.5;
+    const camZ = anchor.z + Math.cos(backAngle) * horizDist;
+
+    // Prevent the 3D camera near-clip plane from slicing half-in/half-out of an ocean wave crest!
+    if (!isSpace && this.ocean) {
+      const waveY = this.ocean.getWaveHeightAt(camX, camZ, elapsedSec);
+      if (camY > waveY - 1.25 && camY < waveY + 1.55) {
+        camY = camY >= waveY ? waveY + 1.55 : waveY - 1.25;
+      }
+    }
+
+    this.camera.position.set(camX, camY, camZ);
     this.camera.lookAt(
       anchor.x + Math.sin(subHeadingRad) * 16,
       anchor.y + 3.0,

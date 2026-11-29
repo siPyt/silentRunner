@@ -285,8 +285,8 @@ const VOLUMETRIC_SKY_FRAG = /* glsl */ `
 
   float cloudFbm(vec3 p) {
     float v = 0.0;
-    float amp = 0.52;
-    for (int i = 0; i < 5; i++) {
+    float amp = 0.54;
+    for (int i = 0; i < 4; i++) {
       float n = noise3(p);
       float billow = mix(n, 1.0 - abs(n * 2.0 - 1.0), 0.38);
       v += billow * amp;
@@ -294,6 +294,15 @@ const VOLUMETRIC_SKY_FRAG = /* glsl */ `
       amp *= 0.5;
     }
     return v;
+  }
+
+  float cloudShadowFast(vec3 p, float hNorm) {
+    vec3 wind = vec3(uTime * 16.0, 0.0, -uTime * 11.0);
+    vec3 q = (p + wind) * 0.00058;
+    float f = noise3(q) * 0.62 + noise3(q * 2.05 + vec3(13.7, 7.1, 19.3)) * 0.31;
+    float heightMask = smoothstep(0.0, 0.18, hNorm) * smoothstep(1.0, 0.55, hNorm);
+    float thresh = 1.0 - uCloudCoverage;
+    return clamp((f * heightMask - thresh * 0.62) * 2.6, 0.0, 1.0);
   }
 
   float sampleCloudDensity(vec3 p, float hNorm) {
@@ -316,13 +325,13 @@ const VOLUMETRIC_SKY_FRAG = /* glsl */ `
     sky += uSunColor * pow(sunDot, 420.0) * 2.6;
     sky += vec3(0.65, 0.80, 1.0) * uLightning * 0.55;
 
-    // 2. Raymarched 3D Volumetric Cloud Slab (altitude 850m -> 2350m)
-    if (rd.y > 0.012) {
+    // 2. Raymarched 3D Volumetric Cloud Slab (altitude 850m -> 2350m, 4-step GPU-fast integrator)
+    if (rd.y > 0.015) {
       float tMin = 850.0 / rd.y;
       float tMax = 2350.0 / rd.y;
-      float maxDist = min(tMax, 28000.0);
+      float maxDist = min(tMax, 26000.0);
       if (tMin < maxDist) {
-        const int STEPS = 7;
+        const int STEPS = 4;
         float dt = (maxDist - tMin) / float(STEPS);
         float transmittance = 1.0;
         vec3 cloudLight = vec3(0.0);
@@ -331,16 +340,16 @@ const VOLUMETRIC_SKY_FRAG = /* glsl */ `
         float phase = mix(0.28, 1.45, pow(sunDot, 5.0));
 
         for (int i = 0; i < STEPS; i++) {
-          if (transmittance < 0.04) break;
+          if (transmittance < 0.05) break;
           float t = tMin + (float(i) + 0.5) * dt;
           vec3 pos = rd * t;
           float hNorm = clamp((pos.y - 850.0) / 1500.0, 0.0, 1.0);
           float dens = sampleCloudDensity(pos, hNorm);
-          if (dens > 0.005) {
-            // Directional Beer-Lambert shadow sample toward Sun
+          if (dens > 0.006) {
+            // Fast 2-octave Beer-Lambert shadow sample toward Sun
             vec3 sunPos = pos + uSunDir * 240.0;
             float sunH = clamp((sunPos.y - 850.0) / 1500.0, 0.0, 1.0);
-            float shadowDens = sampleCloudDensity(sunPos, sunH);
+            float shadowDens = cloudShadowFast(sunPos, sunH);
             float sunTrans = exp(-shadowDens * 3.2 * uCloudDarkness);
 
             vec3 darkBelly = mix(uSkyZenith * 0.55, uSkyHorizon * 0.48, 0.5) * (1.05 - uCloudDarkness * 0.45);
@@ -348,7 +357,7 @@ const VOLUMETRIC_SKY_FRAG = /* glsl */ `
             vec3 stepCol = mix(darkBelly, litTop, clamp(sunTrans * (0.35 + hNorm * 0.75), 0.0, 1.0));
             stepCol += vec3(0.8, 0.9, 1.0) * uLightning * hNorm * 1.4;
 
-            float stepAlpha = 1.0 - exp(-dens * dt * 0.0022);
+            float stepAlpha = 1.0 - exp(-dens * dt * 0.0024);
             cloudLight += transmittance * stepCol * stepAlpha;
             transmittance *= (1.0 - stepAlpha);
           }
@@ -378,6 +387,7 @@ const OCEAN_SURFACE_VERT = /* glsl */ `
   #include <logdepthbuf_pars_vertex>
   uniform float uTime;
   uniform float uWaveScale;
+  uniform vec3 uCameraPos;
   varying vec3 vWorldPos;
   varying vec3 vWaveNormal;
   varying float vCrest;
@@ -416,8 +426,8 @@ const OCEAN_SURFACE_VERT = /* glsl */ `
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vec2 xz = wp.xz;
 
-    // Fade 3D displacement smoothly beyond 3.5km so horizon stays razor-clean
-    float distFade = 1.0 - smoothstep(1800.0, 5200.0, length(xz));
+    // Fade 3D displacement smoothly beyond 3.5km from camera so horizon stays razor-clean everywhere on the globe
+    float distFade = 1.0 - smoothstep(1800.0, 5200.0, length(xz - uCameraPos.xz));
 
     vec3 offset = vec3(0.0);
     vec3 tangent = vec3(1.0, 0.0, 0.0);
@@ -621,7 +631,7 @@ export class OceanEnvironment {
   private skyDomeMesh: THREE.Mesh;
   private skyMat: THREE.ShaderMaterial;
   private oceanNearMesh: THREE.Mesh;
-  private oceanFarMesh: THREE.Mesh;
+  private oceanFarGroup = new THREE.Group();
   private oceanMat: THREE.ShaderMaterial;
   private thermoclineMesh: THREE.Mesh;
   private seaFloorMesh: THREE.Mesh;
@@ -653,13 +663,13 @@ export class OceanEnvironment {
       this.pmremGenerator.compileCubemapShader();
     }
 
-    // 1. 4096x4096 4K Shadow-Casting Physical Sunlight + Optical Lensflare + 3-Point Sub Rim Rig
+    // 1. 2048x2048 Shadow-Casting Physical Sunlight + Optical Lensflare + 3-Point Sub Rim Rig
     this.sunLight = new THREE.DirectionalLight(0xf8f4ec, 3.9);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(4096, 4096);
+    this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 8;
-    this.sunLight.shadow.camera.far = 650;
-    const d = 135;
+    this.sunLight.shadow.camera.far = 520;
+    const d = 120;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -733,19 +743,30 @@ export class OceanEnvironment {
       fragmentShader: OCEAN_SURFACE_FRAG,
     });
 
-    const nearGeo = new THREE.PlaneGeometry(2600, 2600, 240, 240);
+    const nearGeo = new THREE.PlaneGeometry(2600, 2600, 200, 200);
     nearGeo.rotateX(-Math.PI / 2);
     this.oceanNearMesh = new THREE.Mesh(nearGeo, this.oceanMat);
+    this.oceanNearMesh.renderOrder = -2;
     this.oceanNearMesh.frustumCulled = false;
 
-    // Outer ocean ring from 1300m out to 16000m so there is zero z-fighting overlap
-    const farRingGeo = new THREE.RingGeometry(1820, 16000, 128, 24);
-    farRingGeo.rotateX(-Math.PI / 2);
-    this.oceanFarMesh = new THREE.Mesh(farRingGeo, this.oceanMat);
-    this.oceanFarMesh.position.y = -0.08;
-    this.oceanFarMesh.frustumCulled = false;
+    // Seamless 4-panel square frame skirt around [-1300m, +1300m] out to ±15,600m (ZERO 520m ocean hole & ZERO overlap!)
+    const skirtPanels: Array<{ w: number; d: number; segX: number; segZ: number; x: number; z: number }> = [
+      { w: 31200, d: 14300, segX: 84, segZ: 36, x: 0, z: -8450 },
+      { w: 31200, d: 14300, segX: 84, segZ: 36, x: 0, z: 8450 },
+      { w: 14300, d: 2600, segX: 36, segZ: 24, x: -8450, z: 0 },
+      { w: 14300, d: 2600, segX: 36, segZ: 24, x: 8450, z: 0 },
+    ];
+    for (const sp of skirtPanels) {
+      const sg = new THREE.PlaneGeometry(sp.w, sp.d, sp.segX, sp.segZ);
+      sg.rotateX(-Math.PI / 2);
+      const sm = new THREE.Mesh(sg, this.oceanMat);
+      sm.position.set(sp.x, 0, sp.z);
+      sm.renderOrder = -3;
+      sm.frustumCulled = false;
+      this.oceanFarGroup.add(sm);
+    }
 
-    this.group.add(this.oceanNearMesh, this.oceanFarMesh);
+    this.group.add(this.oceanNearMesh, this.oceanFarGroup);
 
     new THREE.TextureLoader().load(
       '/assets/textures/waternormals.jpg',
@@ -1230,12 +1251,12 @@ export class OceanEnvironment {
     this.skyMat.uniforms.uLightning!.value = boltFlash;
     this.oceanMat.uniforms.uLightning!.value = boltFlash;
 
-    // Snap near high-density 3D ocean grid to 10m world cells (world-space Gerstner = ZERO vertex swimming!)
-    const cellSnap = 10.833333; // 2600 / 240
+    // Snap near high-density 3D ocean grid to 13m world cells (world-space Gerstner = ZERO vertex swimming!)
+    const cellSnap = 13.0; // 2600 / 200
     const snapX = Math.round(camera.position.x / cellSnap) * cellSnap;
     const snapZ = Math.round(camera.position.z / cellSnap) * cellSnap;
     this.oceanNearMesh.position.set(snapX, 0, snapZ);
-    this.oceanFarMesh.position.set(snapX, -0.08, snapZ);
+    this.oceanFarGroup.position.set(snapX, 0, snapZ);
 
     this.skyDomeMesh.position.set(camera.position.x, 0, camera.position.z);
     this.thermoclineMesh.position.set(snapX, -thermoclineDepthMeters, snapZ);
@@ -1331,7 +1352,11 @@ export class OceanEnvironment {
     this.skyDomeMesh.geometry.dispose();
     this.skyMat.dispose();
     this.oceanNearMesh.geometry.dispose();
-    this.oceanFarMesh.geometry.dispose();
+    for (const child of this.oceanFarGroup.children) {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+      }
+    }
     this.oceanMat.dispose();
     this.thermoclineMesh.geometry.dispose();
     this.seaFloorMesh.geometry.dispose();

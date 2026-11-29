@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CornerMiniSonar,
   FloatingTargetMarkers,
+  type FloatingTargetMarkersHandle,
   InteractiveCompassDial,
   InteractiveDepthLadder,
   ModernTelegraphThrottle,
@@ -36,6 +37,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
   onExitToCommandCenter,
 }) => {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
+  const markersOverlayRef = useRef<FloatingTargetMarkersHandle | null>(null);
   const engineRef = useRef<GameWorldEngine | null>(null);
   const sceneCtrlRef = useRef<SubmarineSceneController | null>(null);
   const seenAudioEventsRef = useRef<Set<string>>(new Set());
@@ -112,6 +114,9 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
           void platformService.impactLight();
         },
       );
+      sceneCtrl.setMarkersFrameListener((liveMarkers) => {
+        markersOverlayRef.current?.syncPositions(liveMarkers);
+      });
       sceneCtrlRef.current = sceneCtrl;
     } catch (err) {
       console.error('WebGL initialization fallback:', err);
@@ -201,24 +206,6 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
         } else if (ev.type === 'explosion_hit' || ev.type === 'vessel_sunk') {
           soundEngine.playExplosion(ev.magnitude ?? 1.0);
           void platformService.impactHeavy();
-          // Automatically cut to Ship Explosion Kill-Cam when a missile/torpedo hits or sinks an enemy ship!
-          if (ev.position) {
-            const distFromPlayer = Math.hypot(
-              ev.position.x - snap.player.position.x,
-              ev.position.z - snap.player.position.z,
-            );
-            if (
-              (ev.type === 'vessel_sunk' || distFromPlayer > 48) &&
-              (viewModeRef.current === 'orbit' || viewModeRef.current === 'weapon')
-            ) {
-              if (viewModeRef.current === 'orbit') {
-                autoWeaponCamRef.current = true;
-                sceneCtrl?.setViewMode('weapon');
-                viewModeRef.current = 'weapon';
-                setViewMode('weapon');
-              }
-            }
-          }
         } else if (ev.type === 'active_ping') {
           soundEngine.playActiveSonarPing(ev.severity === 'warning');
         } else if (ev.type === 'incoming_torpedo') {
@@ -246,11 +233,13 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
       }
 
       uiSyncAccum += realDt;
-      if (uiSyncAccum >= 0.075) {
+      if (uiSyncAccum >= 0.11) {
         uiSyncAccum = 0;
         if (sceneCtrl) {
           setPeriscopeBearing(sceneCtrl.getPeriscopeBearingDeg());
-          setProjectedMarkers(sceneCtrl.getProjectedMarkers());
+          if (viewModeRef.current === 'periscope') {
+            setProjectedMarkers(sceneCtrl.getProjectedMarkers());
+          }
           setOrbitIsOffset(sceneCtrl.isOrbitOffset());
           setNukeWitnessActive(sceneCtrl.hasActiveNukeWitness());
         }
@@ -499,9 +488,10 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
 
       {snapshot && p && (
         <>
-          {/* Floating 3D Target Diamond Reticles (Tap any ship or Mainland/Moon/Earth icon to Lock!) */}
-          {(viewMode === 'orbit' || viewMode === 'periscope') && (
+          {/* Periscope / Optics 60-FPS Target Brackets & Life Bars (NEVER shown in 3D mode!) */}
+          {viewMode === 'periscope' && (
             <FloatingTargetMarkers
+              ref={markersOverlayRef}
               markers={projectedMarkers}
               onSelectTarget={(id) => engineRef.current?.selectTarget(id)}
               onSelectLandTarget={(id) => engineRef.current?.selectLandTarget(id)}
@@ -539,7 +529,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
             />
           )}
 
-          {/* AN/BVS-1 Photonic Attack Periscope Reticle & FLIR Controls */}
+          {/* AN/BVS-1 Photonic Attack Periscope Reticle, Target Info & LIFE Bar */}
           {viewMode === 'periscope' && (
             <PeriscopeOverlay
               snapshot={snapshot}
@@ -563,12 +553,18 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   sceneCtrlRef.current?.snapPeriscopeToBearing(selectedTarget.bearingDeg);
                 }
               }}
+              onAlignBowToTarget={() => {
+                if (selectedTarget) {
+                  engineRef.current?.setTargetHeading(selectedTarget.bearingDeg);
+                }
+              }}
+              onCycleTarget={() => engineRef.current?.cycleSelectedTarget()}
             />
           )}
 
           {/* MAIN CRASH-DIVE MODERN SSN HUD OVERLAY */}
           <div className="sr-hud-layer">
-            {/* TOP BAR: Target Fire-Control Card (Left) + Status/Time-Scale (Center) + Mini-Sonar (Right) */}
+            {/* TOP BAR: Target Fire-Control Card (Periscope/Sonar ONLY) + Status/Time-Scale (Center) + Mini-Sonar (Right) */}
             <div
               style={{
                 display: 'flex',
@@ -578,8 +574,9 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                 flexWrap: 'wrap',
               }}
             >
-            {/* Left: Locked Target TDC Card + Classified VLF/Tightbeam EAM Orders Terminal */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 385 }}>
+            {/* Left: Locked Target TDC & LIFE Card (hidden in 3D mode!) + Classified VLF/Tightbeam EAM Orders */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 385, minWidth: 160 }}>
+              {(viewMode === 'periscope' || viewMode === 'sonar') && (
               <div
                 className="sr-hud-panel sr-pointer-auto"
                 style={{ padding: '8px 12px', minWidth: 265, maxWidth: 385 }}
@@ -605,7 +602,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                           color: selectedTarget.sonarQuality >= 75 ? '#4ade80' : '#fbbf24',
                         }}
                       >
-                        TDC {Math.round(selectedTarget.sonarQuality)}%
+                        LIFE {Math.max(0, Math.round((selectedTarget.hull / Math.max(1, selectedTarget.maxHull)) * 100))}% • TDC {Math.round(selectedTarget.sonarQuality)}%
                       </span>
                     </div>
 
@@ -615,12 +612,12 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                         : `UNCLASSIFIED CONTACT (${selectedTarget.category.toUpperCase()})`}
                     </div>
 
-                    {/* Hull Integrity & TDC Solution Bars */}
+                    {/* Hull Integrity (LIFE) & TDC Controls */}
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       <div
                         style={{
                           flex: 1,
-                          height: 5,
+                          height: 6,
                           background: 'rgba(255,255,255,0.14)',
                           borderRadius: 3,
                           overflow: 'hidden',
@@ -628,9 +625,14 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                       >
                         <div
                           style={{
-                            width: `${Math.round((selectedTarget.hull / selectedTarget.maxHull) * 100)}%`,
+                            width: `${Math.max(0, Math.round((selectedTarget.hull / Math.max(1, selectedTarget.maxHull)) * 100))}%`,
                             height: '100%',
-                            background: '#4ade80',
+                            background:
+                              selectedTarget.hull / Math.max(1, selectedTarget.maxHull) > 0.6
+                                ? '#4ade80'
+                                : selectedTarget.hull / Math.max(1, selectedTarget.maxHull) > 0.3
+                                  ? '#fbbf24'
+                                  : '#ef4444',
                           }}
                         />
                       </div>
@@ -654,10 +656,11 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   </div>
                 ) : (
                   <div className="sr-mono" style={{ fontSize: 11, color: '#94a3b8' }}>
-                    TAP ANY SHIP OR SONAR CONTACT TO LOCK TARGET
+                    AIM SCOPE OR TAP CONTACT TO VIEW SHIP INFO & LIFE
                   </div>
                 )}
               </div>
+              )}
 
               {/* Realistic Classified VLF EAM / Quantum Tightbeam Orders Dispatch Card */}
               {snapshot.activeOrder && !snapshot.activeOrder.completed && (

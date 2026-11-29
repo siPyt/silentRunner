@@ -1,4 +1,5 @@
 import React from 'react';
+import { VESSEL_BLUEPRINTS } from '@/game/data/vessels';
 import type { PeriscopeSensorMode, WorldSnapshot, WorldVessel } from '@/types/game';
 
 interface PeriscopeOverlayProps {
@@ -10,6 +11,8 @@ interface PeriscopeOverlayProps {
   onChangeZoom: (zoom: 1 | 4 | 12) => void;
   onToggleSensorMode: () => void;
   onSnapToTarget: () => void;
+  onAlignBowToTarget?: () => void;
+  onCycleTarget?: () => void;
 }
 
 export const PeriscopeOverlay: React.FC<PeriscopeOverlayProps> = ({
@@ -21,10 +24,17 @@ export const PeriscopeOverlay: React.FC<PeriscopeOverlayProps> = ({
   onChangeZoom,
   onToggleSensorMode,
   onSnapToTarget,
+  onAlignBowToTarget,
+  onCycleTarget,
 }) => {
   const isSpace = snapshot.domain === 'space';
   const submergedTooDeep = !isSpace && snapshot.player.depthMeters > 22.5;
   const accent = sensorMode === 'flir' ? '#4ade80' : '#38bdf8';
+  const targetBp = selectedTarget ? VESSEL_BLUEPRINTS[selectedTarget.blueprintId] : null;
+  const lifePct = selectedTarget
+    ? Math.max(0, Math.round((selectedTarget.hull / Math.max(1, selectedTarget.maxHull)) * 100))
+    : 0;
+  const lifeColor = lifePct > 60 ? '#4ade80' : lifePct > 30 ? '#fbbf24' : '#ef4444';
 
   return (
     <div
@@ -131,6 +141,97 @@ export const PeriscopeOverlay: React.FC<PeriscopeOverlayProps> = ({
           <button type="button" className="sr-tactical-btn" onClick={onSnapToTarget}>
             SLEW TO TARGET ({selectedTarget.bearingDeg}°)
           </button>
+        )}
+        {selectedTarget && onAlignBowToTarget && (
+          <button type="button" className="sr-tactical-btn active" onClick={onAlignBowToTarget}>
+            ALIGN BOW
+          </button>
+        )}
+        {onCycleTarget && (
+          <button type="button" className="sr-tactical-btn" onClick={onCycleTarget}>
+            NEXT TARGET ▸
+          </button>
+        )}
+      </div>
+
+      {/* Periscope / Scope Attack Target Info & LIFE Readout */}
+      <div
+        className="sr-hud-panel sr-mono sr-pointer-auto"
+        style={{
+          position: 'absolute',
+          bottom: 'calc(env(safe-area-inset-bottom, 0px) + 74px)',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          minWidth: 310,
+          maxWidth: 'min(92vw, 440px)',
+          padding: '8px 14px',
+          border: `1px solid ${selectedTarget ? accent : 'rgba(148, 163, 184, 0.35)'}`,
+          background: 'rgba(3, 12, 24, 0.90)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 5,
+        }}
+      >
+        {selectedTarget ? (
+          <>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 800, color: '#f8fafc' }}>
+                {selectedTarget.classified
+                  ? `${selectedTarget.name} (${targetBp?.classification ?? selectedTarget.category.toUpperCase()})`
+                  : `CONTACT ${selectedTarget.id.slice(-3)} (${selectedTarget.category.toUpperCase()})`}
+              </span>
+              <span style={{ fontSize: 11, fontWeight: 800, color: lifeColor }}>
+                LIFE {lifePct}% ({Math.max(0, Math.round(selectedTarget.hull))}/{Math.round(selectedTarget.maxHull)} HP)
+              </span>
+            </div>
+
+            {/* Target Hull Life Bar */}
+            <div
+              style={{
+                width: '100%',
+                height: 7,
+                background: 'rgba(255, 255, 255, 0.16)',
+                borderRadius: 4,
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  width: `${lifePct}%`,
+                  height: '100%',
+                  background: lifeColor,
+                  transition: 'width 120ms linear',
+                }}
+              />
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: 10,
+                color: '#7dd3fc',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>
+                BRG {String(Math.round(selectedTarget.bearingDeg)).padStart(3, '0')}° • RNG{' '}
+                {(selectedTarget.rangeMeters / 1000).toFixed(2)} KM
+              </span>
+              <span>
+                SPD {selectedTarget.speedKnots.toFixed(1)} {isSpace ? 'KM/S' : 'KT'} • HDG{' '}
+                {String(Math.round(selectedTarget.headingDeg)).padStart(3, '0')}°
+              </span>
+              <span style={{ color: selectedTarget.sonarQuality >= 75 ? '#4ade80' : '#fbbf24', fontWeight: 700 }}>
+                TDC {Math.round(selectedTarget.sonarQuality)}%
+              </span>
+            </div>
+          </>
+        ) : (
+          <div style={{ fontSize: 10.5, color: '#94a3b8', textAlign: 'center' }}>
+            SWEEP CROSSHAIRS OVER ANY SHIP OR TAP NEXT TARGET TO VIEW TARGET INFO & LIFE
+          </div>
         )}
       </div>
 

@@ -360,7 +360,6 @@ namespace SilentRunning.UI
                         {
                             _strikeWitnessPos = ev.Position;
                             _strikeWitnessTimer = ev.Type == "sunk" ? 4.2f : 3.0f;
-                            if (_station == CameraStation.BridgeOrbit) SwitchStation(CameraStation.WeaponCam);
                         }
                         break;
                     case "ping":
@@ -668,8 +667,10 @@ namespace SilentRunning.UI
 
             if (_camShakeTimer > 0f)
             {
-                _camShakeTimer -= dt;
-                _cam.transform.position += Random.insideUnitSphere * (_camShakeTimer * 0.85f);
+                _camShakeTimer = Mathf.Max(0f, _camShakeTimer - dt);
+                float mag = Mathf.Pow(_camShakeTimer / 2.6f, 1.5f) * 1.15f;
+                float t = _sim.ElapsedSec;
+                _cam.transform.position += new Vector3(Mathf.Sin(t * 24f) * mag * 0.55f, Mathf.Cos(t * 19.5f) * mag, 0f);
             }
         }
 
@@ -759,11 +760,11 @@ namespace SilentRunning.UI
                 DrawFullSonarPlot();
             else if (_station == CameraStation.WorldMap)
                 DrawWorldOceanGlobeOverlay();
-            else
+            else if (_station == CameraStation.Periscope)
+            {
                 Draw3dWorldTargetReticles();
-
-            if (_station == CameraStation.Periscope)
                 DrawPeriscopeCrosshair();
+            }
 
             DrawCombatHud();
         }
@@ -869,8 +870,9 @@ namespace SilentRunning.UI
                 if (sp.x < 40f || sp.x > Screen.width - 40f || guiY < 60f || guiY > Screen.height - 130f) continue;
 
                 bool sel = v.Id == _sim.SelectedVesselId;
-                string tag = $"{(v.Classified ? v.Name : "CONTACT")} [{(v.RangeMeters / 1000f):F1}km]";
-                Rect r = new Rect(sp.x - 85f, guiY - 12f, 170f, 22f);
+                int lifePct = Mathf.Clamp(Mathf.RoundToInt((v.Hull / Mathf.Max(1f, v.MaxHull)) * 100f), 0, 100);
+                string tag = $"{(v.Classified ? v.Name : "CONTACT")} • {(v.RangeMeters / 1000f):F1}km • LIFE {lifePct}%";
+                Rect r = new Rect(sp.x - 115f, guiY - 12f, 230f, 22f);
                 if (GUI.Button(r, (sel ? "► " : "") + tag, sel ? _btnActiveStyle : _btnStyle))
                     _sim.SelectedVesselId = v.Id;
             }
@@ -965,24 +967,28 @@ namespace SilentRunning.UI
             bool isSpace = _sim.Domain == TheaterDomain.Space;
             var selTarget = _sim.Vessels.FirstOrDefault(v => v.Id == _sim.SelectedVesselId && !v.Destroyed);
 
-            // TOP-LEFT: TDC Target Fire-Control Solution Box
-            Rect topLeft = new Rect(14f, 12f, 340f, 68f);
-            GUI.Box(topLeft, GUIContent.none, _panelStyle);
-            GUILayout.BeginArea(new Rect(topLeft.x + 8f, topLeft.y + 6f, topLeft.width - 16f, topLeft.height - 12f));
-            if (selTarget != null)
+            // TOP-LEFT: TDC Target Info & LIFE Box (Shown ONLY in Periscope & Sonar Map — 3D Mode stays pure ships!)
+            if (_station == CameraStation.Periscope || _station == CameraStation.SonarMap)
             {
-                GUILayout.Label($"LOCKED: {(selTarget.Classified ? selTarget.Name : "UNCLASSIFIED CONTACT")}  •  TDC {Mathf.RoundToInt(selTarget.SonarQuality)}%", _monoLabel);
-                GUILayout.BeginHorizontal();
-                GUILayout.Label($"BRG {Mathf.RoundToInt(selTarget.BearingDeg):000}°  RNG {(selTarget.RangeMeters / 1000f):F2}km  HULL {Mathf.RoundToInt((selTarget.Hull / selTarget.MaxHull) * 100f)}%", _monoLabel);
-                if (GUILayout.Button("ALIGN", _btnActiveStyle, GUILayout.Width(56f))) p.TargetHeadingDeg = selTarget.BearingDeg;
-                if (GUILayout.Button("NEXT", _btnStyle, GUILayout.Width(50f))) CycleVesselTarget();
-                GUILayout.EndHorizontal();
+                Rect topLeft = new Rect(14f, 12f, 360f, 68f);
+                GUI.Box(topLeft, GUIContent.none, _panelStyle);
+                GUILayout.BeginArea(new Rect(topLeft.x + 8f, topLeft.y + 6f, topLeft.width - 16f, topLeft.height - 12f));
+                if (selTarget != null)
+                {
+                    int lifePct = Mathf.Clamp(Mathf.RoundToInt((selTarget.Hull / Mathf.Max(1f, selTarget.MaxHull)) * 100f), 0, 100);
+                    GUILayout.Label($"LOCKED: {(selTarget.Classified ? selTarget.Name : "UNCLASSIFIED CONTACT")}  •  LIFE {lifePct}%", _monoLabel);
+                    GUILayout.BeginHorizontal();
+                    GUILayout.Label($"BRG {Mathf.RoundToInt(selTarget.BearingDeg):000}°  RNG {(selTarget.RangeMeters / 1000f):F2}km  TDC {Mathf.RoundToInt(selTarget.SonarQuality)}%", _monoLabel);
+                    if (GUILayout.Button("ALIGN", _btnActiveStyle, GUILayout.Width(56f))) p.TargetHeadingDeg = selTarget.BearingDeg;
+                    if (GUILayout.Button("NEXT", _btnStyle, GUILayout.Width(50f))) CycleVesselTarget();
+                    GUILayout.EndHorizontal();
+                }
+                else
+                {
+                    GUILayout.Label("SWEEP SCOPE OR CLICK CONTACT FOR SHIP INFO & LIFE", _monoLabel);
+                }
+                GUILayout.EndArea();
             }
-            else
-            {
-                GUILayout.Label("NO ACTIVE TARGET LOCK — CLICK ANY CONTACT", _monoLabel);
-            }
-            GUILayout.EndArea();
 
             // TOP-CENTER: Hull, Stealth/Layer, Time Compression & Radio Log
             Rect topCenter = new Rect(Screen.width * 0.5f - 250f, 12f, 500f, 58f);
