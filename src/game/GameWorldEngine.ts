@@ -248,11 +248,11 @@ export class GameWorldEngine {
       z: number;
       heading: number;
     }> = [
-      { bp: 'container_ship', x: -320, z: -1350, heading: 95 },
-      { bp: 'supertanker', x: 380, z: -1850, heading: 270 },
-      { bp: 'mega_yacht', x: -680, z: -1050, heading: 75 },
-      { bp: 'lng_carrier', x: 920, z: -2450, heading: 255 },
-      { bp: 'asw_frigate', x: 180, z: -2350, heading: 265 },
+      { bp: 'container_ship', x: -180, z: -780, heading: 95 },
+      { bp: 'supertanker', x: 260, z: -1150, heading: 268 },
+      { bp: 'mega_yacht', x: -420, z: -640, heading: 72 },
+      { bp: 'lng_carrier', x: 640, z: -1580, heading: 255 },
+      { bp: 'asw_frigate', x: 140, z: -1750, heading: 265 },
     ];
     for (const item of initialTraffic) {
       this.spawnVesselAt(item.bp, item.x, item.z, item.heading, false);
@@ -265,9 +265,9 @@ export class GameWorldEngine {
   }
 
   private populateStarterSandboxTargets(): void {
-    this.spawnVesselAt('container_ship', -320, -1250, 90, false);
-    this.spawnVesselAt('supertanker', 340, -1650, 270, false);
-    this.spawnVesselAt('guided_destroyer', 0, -2350, 180, false);
+    this.spawnVesselAt('container_ship', -210, -720, 90, false);
+    this.spawnVesselAt('supertanker', 240, -980, 270, false);
+    this.spawnVesselAt('guided_destroyer', 0, -1450, 180, false);
     this.pushEvent({
       type: 'radio_message',
       message:
@@ -283,7 +283,7 @@ export class GameWorldEngine {
 
     for (let i = 0; i < clampedCount; i++) {
       const spreadAngle = baseRad + (i - (clampedCount - 1) / 2) * 0.24;
-      const dist = 1250 + i * 260;
+      const dist = 760 + i * 220;
       const x = player.position.x + Math.sin(spreadAngle) * dist;
       const z = player.position.z - Math.cos(spreadAngle) * dist;
       const heading = normalizeHeading(player.headingDeg + 90);
@@ -305,13 +305,13 @@ export class GameWorldEngine {
   spawnCarrierStrikeGroup(): void {
     const p = this.state.player;
     const rad = (p.headingDeg * Math.PI) / 180;
-    const centerX = p.position.x + Math.sin(rad) * 2200;
-    const centerZ = p.position.z - Math.cos(rad) * 2200;
+    const centerX = p.position.x + Math.sin(rad) * 1450;
+    const centerZ = p.position.z - Math.cos(rad) * 1450;
 
     const cv = this.spawnVesselAt('aircraft_carrier', centerX, centerZ, 120, false);
-    this.spawnVesselAt('guided_destroyer', centerX - 520, centerZ + 380, 120, false);
-    this.spawnVesselAt('asw_frigate', centerX + 520, centerZ + 340, 120, false);
-    this.spawnVesselAt('kirov_battlecruiser', centerX, centerZ - 560, 120, false);
+    this.spawnVesselAt('guided_destroyer', centerX - 380, centerZ + 280, 120, false);
+    this.spawnVesselAt('asw_frigate', centerX + 380, centerZ + 260, 120, false);
+    this.spawnVesselAt('kirov_battlecruiser', centerX, centerZ - 420, 120, false);
     cv.sonarQuality = 100;
     cv.detected = true;
     cv.classified = true;
@@ -404,6 +404,23 @@ export class GameWorldEngine {
 
   adjustTargetDepth(deltaMeters: number): void {
     this.setTargetDepth(this.state.player.targetDepthMeters + deltaMeters);
+  }
+
+  crashDive(): void {
+    this.state.player.periscopeRaised = false;
+    const emergencyDepth = Math.min(
+      this.state.seaFloorDepthMeters - 20,
+      this.state.thermoclineDepthMeters + 40,
+    );
+    this.setTargetDepth(emergencyDepth);
+    if (this.state.player.throttle === 'ALL_STOP' || this.state.player.throttle === 'BACK_FULL') {
+      this.state.player.throttle = 'AHEAD_FULL';
+    }
+    this.pushEvent({
+      type: 'radio_message',
+      message: `CRASH DIVE! Retracting masts — diving beneath ${this.state.thermoclineDepthMeters}m thermal layer to ${emergencyDepth}m!`,
+      severity: 'warning',
+    });
   }
 
   toggleSilentRunning(): boolean {

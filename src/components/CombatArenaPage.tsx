@@ -1,17 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  CornerMiniSonar,
+  FloatingTargetMarkers,
+  InteractiveCompassDial,
+  InteractiveDepthLadder,
+  ModernTelegraphThrottle,
+} from '@/components/ModernCrashDiveControls';
 import { PeriscopeOverlay } from '@/components/PeriscopeOverlay';
 import { SandboxSpawnerModal } from '@/components/SandboxSpawnerModal';
 import { TacticalSonarMap } from '@/components/TacticalSonarMap';
 import { GameWorldEngine, type EngineStartConfig } from '@/game/GameWorldEngine';
 import { VESSEL_BLUEPRINTS } from '@/game/data/vessels';
-import { SubmarineSceneController } from '@/game/renderer/SubmarineSceneController';
+import { shortestAngleDeltaDeg } from '@/game/physics';
+import {
+  SubmarineSceneController,
+  type ProjectedVesselMarker,
+} from '@/game/renderer/SubmarineSceneController';
 import { careerStore } from '@/services/careerStore';
 import { platformService } from '@/services/platformService';
 import { soundEngine } from '@/services/soundEngine';
 import type {
   CameraViewMode,
   PeriscopeSensorMode,
-  ThrottleSetting,
   WorldSnapshot,
 } from '@/types/game';
 
@@ -19,16 +29,6 @@ interface CombatArenaPageProps {
   startConfig: EngineStartConfig;
   onExitToCommandCenter: () => void;
 }
-
-const THROTTLE_SHORT: Record<ThrottleSetting, string> = {
-  BACK_FULL: 'BACK FULL',
-  ALL_STOP: 'ALL STOP',
-  AHEAD_1_3: 'AHEAD 1/3',
-  AHEAD_2_3: 'AHEAD 2/3',
-  AHEAD_STD: 'AHEAD STD',
-  AHEAD_FULL: 'AHEAD FULL',
-  FLANK: 'FLANK',
-};
 
 export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
   startConfig,
@@ -39,15 +39,25 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
   const sceneCtrlRef = useRef<SubmarineSceneController | null>(null);
   const seenAudioEventsRef = useRef<Set<string>>(new Set());
   const rewardsRecordedRef = useRef(false);
+  const timeScaleRef = useRef<1 | 2 | 4>(1);
+  const viewModeRef = useRef<CameraViewMode>('orbit');
 
   const [snapshot, setSnapshot] = useState<WorldSnapshot | null>(null);
+  const [projectedMarkers, setProjectedMarkers] = useState<ProjectedVesselMarker[]>([]);
+  const [orbitIsOffset, setOrbitIsOffset] = useState(false);
   const [viewMode, setViewMode] = useState<CameraViewMode>('orbit');
+  const [timeScale, setTimeScale] = useState<1 | 2 | 4>(1);
   const [periscopeZoom, setPeriscopeZoom] = useState<1 | 4 | 12>(1);
   const [periscopeSensor, setPeriscopeSensor] = useState<PeriscopeSensorMode>('optical');
   const [periscopeBearing, setPeriscopeBearing] = useState(0);
   const [spawnerOpen, setSpawnerOpen] = useState(false);
   const [debriefOpen, setDebriefOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() => careerStore.getProfile().soundEnabled);
+
+  const changeTimeScale = (scale: 1 | 2 | 4) => {
+    timeScaleRef.current = scale;
+    setTimeScale(scale);
+  };
 
   const switchView = useCallback((nextView: CameraViewMode) => {
     const engine = engineRef.current;
@@ -67,6 +77,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
       }
     }
     ctrl?.setViewMode(nextView);
+    viewModeRef.current = nextView;
     setViewMode(nextView);
   }, []);
 
@@ -81,7 +92,10 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
 
     let sceneCtrl: SubmarineSceneController | null = null;
     try {
-      sceneCtrl = new SubmarineSceneController(host);
+      sceneCtrl = new SubmarineSceneController(host, (pickedVesselId) => {
+        engine.selectTarget(pickedVesselId);
+        void platformService.impactLight();
+      });
       sceneCtrlRef.current = sceneCtrl;
     } catch (err) {
       console.error('WebGL initialization fallback:', err);
@@ -106,14 +120,37 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     let uiSyncAccum = 0;
 
     const tick = (now: number) => {
-      const dt = Math.min(0.08, Math.max(0.001, (now - lastTime) / 1000));
+      const realDt = Math.min(0.06, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
-      engine.step(dt);
+      // Step physics sub-steps cleanly when time compression (2x / 4x) is active
+      const steps = timeScaleRef.current;
+      for (let s = 0; s < steps; s++) {
+        engine.step(realDt);
+      }
       const snap = engine.getSnapshot();
-      sceneCtrl?.renderSnapshot(snap, dt);
 
-      // Process sound & haptic triggers for new combat events
+      // Crash Dive-style Periscope TDC Solution boost when aiming crosshairs near a ship!
+      if (
+        viewModeRef.current === 'periscope' &&
+        sceneCtrl &&
+        snap.player.depthMeters <= 22.5 &&
+        !snap.paused
+      ) {
+        const scopeBrg = sceneCtrl.getPeriscopeBearingDeg();
+        for (const v of snap.vessels) {
+          if (v.destroyed) continue;
+          if (Math.abs(shortestAngleDeltaDeg(scopeBrg, v.bearingDeg)) <= 5.5) {
+            v.sonarQuality = Math.min(100, v.sonarQuality + realDt * 45);
+            v.detected = true;
+            if (v.sonarQuality >= 55) v.classified = true;
+          }
+        }
+      }
+
+      sceneCtrl?.renderSnapshot(snap, realDt);
+
+      // Process sound & haptic triggers
       soundEngine.updateAmbientReactorHum(
         snap.player.speedKnots,
         snap.player.cavitating,
@@ -135,6 +172,11 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
         } else if (ev.type === 'active_ping') {
           soundEngine.playActiveSonarPing(ev.severity === 'warning');
         } else if (ev.type === 'incoming_torpedo') {
+          // Automatically drop out of time compression on incoming torpedo!
+          if (timeScaleRef.current > 1) {
+            timeScaleRef.current = 1;
+            setTimeScale(1);
+          }
           soundEngine.playTorpedoAlarm();
           void platformService.notifyWarning();
         } else if (ev.type === 'decoy_deployed') {
@@ -153,11 +195,13 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
         setDebriefOpen(true);
       }
 
-      uiSyncAccum += dt;
-      if (uiSyncAccum >= 0.08) {
+      uiSyncAccum += realDt;
+      if (uiSyncAccum >= 0.075) {
         uiSyncAccum = 0;
         if (sceneCtrl) {
           setPeriscopeBearing(sceneCtrl.getPeriscopeBearingDeg());
+          setProjectedMarkers(sceneCtrl.getProjectedMarkers());
+          setOrbitIsOffset(sceneCtrl.isOrbitOffset());
         }
         setSnapshot({
           ...snap,
@@ -166,7 +210,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
             tubes: snap.player.tubes.map((t) => ({ ...t })),
           },
           vessels: snap.vessels.map((v) => ({ ...v })),
-          projectiles: snap.projectiles.map((p) => ({ ...p })),
+          projectiles: snap.projectiles.map((pr) => ({ ...pr })),
           objectives: snap.objectives.map((o) => ({ ...o })),
           recentEvents: [...snap.recentEvents],
         });
@@ -186,7 +230,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     };
   }, [startConfig]);
 
-  // Desktop / Tablet Keyboard Controls
+  // Desktop / Tablet Keyboard Controls (WASD + Arrows + Hotkeys)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const engine = engineRef.current;
@@ -194,15 +238,19 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
 
       switch (e.key.toLowerCase()) {
         case 'w':
+        case 'arrowup':
           engine.stepThrottle(1);
           break;
         case 's':
+        case 'arrowdown':
           engine.stepThrottle(-1);
           break;
         case 'a':
+        case 'arrowleft':
           engine.setRudderInput(-1);
           break;
         case 'd':
+        case 'arrowright':
           engine.setRudderInput(1);
           break;
         case 'q':
@@ -211,15 +259,18 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
         case 'e':
           engine.adjustTargetDepth(15);
           break;
+        case 'x':
+          engine.crashDive();
+          break;
         case ' ':
           e.preventDefault();
           engine.fireTorpedo();
           break;
         case 'h':
-          engine.fireVlsMissile('ugm84_harpoon');
+          handleLaunchMissile('ugm84_harpoon');
           break;
         case 't':
-          engine.fireVlsMissile('tomahawk_strike');
+          handleLaunchMissile('tomahawk_strike');
           break;
         case 'p':
           engine.triggerActivePing();
@@ -252,7 +303,8 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     const onKeyUp = (e: KeyboardEvent) => {
       const engine = engineRef.current;
       if (!engine) return;
-      if (e.key.toLowerCase() === 'a' || e.key.toLowerCase() === 'd') {
+      const k = e.key.toLowerCase();
+      if (k === 'a' || k === 'd' || k === 'arrowleft' || k === 'arrowright') {
         engine.setRudderInput(0);
       }
     };
@@ -264,6 +316,16 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [switchView]);
+
+  const handleLaunchMissile = (weaponType: 'ugm84_harpoon' | 'tomahawk_strike') => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const snap = engine.getSnapshot();
+    if (snap.player.depthMeters > 55) {
+      engine.setTargetDepth(42);
+    }
+    engine.fireVlsMissile(weaponType);
+  };
 
   const handleExtractPatrol = () => {
     const engine = engineRef.current;
@@ -298,19 +360,26 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     snapshot?.projectiles.filter(
       (pr) => pr.ownerId === 'player' && pr.weaponType === 'mk48_torpedo' && pr.wireIntact,
     ) ?? [];
-  const belowLayer =
-    snapshot && p ? p.depthMeters > snapshot.thermoclineDepthMeters : false;
+  const belowLayer = snapshot && p ? p.depthMeters > snapshot.thermoclineDepthMeters : false;
 
   return (
     <div
       className={`sr-arena-root ${viewMode === 'periscope' && periscopeSensor === 'flir' ? 'sr-flir-filter' : ''}`}
     >
-      {/* 3D Three.js WebGL Viewport — always mounted so canvasHostRef is available on initial render */}
+      {/* 3D Three.js WebGL Viewport */}
       <div ref={canvasHostRef} className="sr-canvas-host" />
 
       {snapshot && p && (
         <>
-          {/* Tactical Sonar Map Fullscreen Station */}
+          {/* Floating 3D Target Diamond Reticles (Tap any ship on the ocean to Lock!) */}
+          {(viewMode === 'orbit' || viewMode === 'periscope') && (
+            <FloatingTargetMarkers
+              markers={projectedMarkers}
+              onSelectTarget={(id) => engineRef.current?.selectTarget(id)}
+            />
+          )}
+
+          {/* Fullscreen Interactive Tactical Sonar Map */}
           {viewMode === 'sonar' && (
             <TacticalSonarMap
               snapshot={snapshot}
@@ -319,7 +388,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
             />
           )}
 
-          {/* Photonic Attack Periscope Reticle & Controls */}
+          {/* AN/BVS-1 Photonic Attack Periscope Reticle & FLIR Controls */}
           {viewMode === 'periscope' && (
             <PeriscopeOverlay
               snapshot={snapshot}
@@ -342,530 +411,534 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
             />
           )}
 
-      {/* HUD Overlay Layer */}
-      <div className="sr-hud-layer">
-        {/* TOP ROW: Submarine Telemetry + View Switcher + Mission/DEFCON Status */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: 6,
-            }}
-          >
-            {/* Own-Ship Telemetry Strip */}
-            <div className="sr-hud-panel" style={{ display: 'flex', alignItems: 'center' }}>
-              <div className="sr-telemetry-chip">
-                <span className="sr-telemetry-label">HDG</span>
-                <span className="sr-telemetry-value">
-                  {String(Math.round(p.headingDeg)).padStart(3, '0')}°
-                </span>
-              </div>
-              <div className="sr-telemetry-chip">
-                <span className="sr-telemetry-label">SPD</span>
-                <span
-                  className="sr-telemetry-value"
-                  style={{ color: p.cavitating ? '#fb923c' : '#f0f9ff' }}
-                >
-                  {p.speedKnots.toFixed(1)} kt {p.cavitating ? 'CAV!' : ''}
-                </span>
-              </div>
-              <div className="sr-telemetry-chip">
-                <span className="sr-telemetry-label">DEPTH ({belowLayer ? 'BELOW LYR' : 'ABOVE LYR'})</span>
-                <span className="sr-telemetry-value" style={{ color: belowLayer ? '#38bdf8' : '#f0f9ff' }}>
-                  {Math.round(p.depthMeters)}m → {p.targetDepthMeters}m
-                </span>
-              </div>
-              <div className="sr-telemetry-chip">
-                <span className="sr-telemetry-label">ACOUSTIC</span>
-                <span className="sr-telemetry-value">{p.radiatedNoiseDb} dB</span>
-              </div>
-              <div className="sr-telemetry-chip">
-                <span className="sr-telemetry-label">HULL</span>
-                <span
-                  className="sr-telemetry-value"
-                  style={{
-                    color:
-                      p.hullIntegrity < p.maxHullIntegrity * 0.35
-                        ? '#ef4444'
-                        : '#4ade80',
-                  }}
-                >
-                  {Math.round((p.hullIntegrity / p.maxHullIntegrity) * 100)}%
-                </span>
-              </div>
-            </div>
-
-            {/* Hybrid Camera View Switcher */}
-            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className={`sr-tactical-btn ${viewMode === 'orbit' ? 'active' : ''}`}
-                onClick={() => switchView('orbit')}
-              >
-                3D SUB
-              </button>
-              <button
-                type="button"
-                className={`sr-tactical-btn ${viewMode === 'periscope' ? 'active' : ''}`}
-                onClick={() => switchView('periscope')}
-              >
-                PERISCOPE
-              </button>
-              <button
-                type="button"
-                className={`sr-tactical-btn ${viewMode === 'sonar' ? 'active' : ''}`}
-                onClick={() => switchView('sonar')}
-              >
-                SONAR MAP
-              </button>
-              {snapshot.followedProjectileId && (
-                <button
-                  type="button"
-                  className={`sr-tactical-btn ${viewMode === 'weapon' ? 'active' : ''}`}
-                  onClick={() => switchView('weapon')}
-                >
-                  WEAPON CAM
-                </button>
-              )}
-              {snapshot.mode === 'sandbox' && (
-                <button
-                  type="button"
-                  className="sr-tactical-btn fire"
-                  onClick={() => setSpawnerOpen(true)}
-                >
-                  + SPAWN SHIPS
-                </button>
-              )}
-              <button type="button" className="sr-tactical-btn" onClick={toggleSound}>
-                {soundOn ? 'SFX ON' : 'MUTED'}
-              </button>
-              <button type="button" className="sr-tactical-btn danger" onClick={handleExtractPatrol}>
-                EXTRACT
-              </button>
-            </div>
-          </div>
-
-          {/* Second Sub-Row: Target Tracking Card + Mode/DEFCON/Event Ticker */}
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-start',
-              gap: 8,
-              flexWrap: 'wrap',
-            }}
-          >
-            {/* Active Sonar Target Card */}
+          {/* MAIN CRASH-DIVE MODERN SSN HUD OVERLAY */}
+          <div className="sr-hud-layer">
+            {/* TOP BAR: Target Fire-Control Card (Left) + Status/Time-Scale (Center) + Mini-Sonar (Right) */}
             <div
-              className="sr-hud-panel sr-pointer-auto"
-              style={{ padding: '6px 11px', minWidth: 250, maxWidth: 360 }}
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-start',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
             >
-              {selectedTarget ? (
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center' }}>
-                  <div>
-                    <div className="sr-mono" style={{ fontSize: 10, color: '#67e8f9' }}>
-                      LOCKED CONTACT • BRG {String(selectedTarget.bearingDeg).padStart(3, '0')}° •{' '}
-                      {(selectedTarget.rangeMeters / 1000).toFixed(2)} KM
+              {/* Left: Locked Target TDC Fire-Control Solution Card */}
+              <div
+                className="sr-hud-panel sr-pointer-auto"
+                style={{ padding: '8px 12px', minWidth: 265, maxWidth: 375 }}
+              >
+                {selectedTarget ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <span className="sr-mono" style={{ fontSize: 10, color: '#67e8f9' }}>
+                        BRG {String(selectedTarget.bearingDeg).padStart(3, '0')}° • RNG{' '}
+                        {(selectedTarget.rangeMeters / 1000).toFixed(2)} KM
+                      </span>
+                      <span
+                        className="sr-mono"
+                        style={{
+                          fontSize: 10,
+                          color: selectedTarget.sonarQuality >= 75 ? '#4ade80' : '#fbbf24',
+                        }}
+                      >
+                        TDC {Math.round(selectedTarget.sonarQuality)}%
+                      </span>
                     </div>
-                    <div style={{ fontSize: 13, fontWeight: 700 }}>
+
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>
                       {selectedTarget.classified
                         ? `${selectedTarget.name} (${selectedBp?.classification})`
-                        : `UNCLASSIFIED SONAR CONTACT (${Math.round(selectedTarget.sonarQuality)}% TMA)`}
+                        : `UNCLASSIFIED CONTACT (${selectedTarget.category.toUpperCase()})`}
                     </div>
-                    <div className="sr-mono" style={{ fontSize: 10, color: '#94a3b8' }}>
-                      SPD {selectedTarget.speedKnots.toFixed(0)} kt • DEP{' '}
-                      {Math.round(selectedTarget.depthMeters)}m • HULL{' '}
-                      {Math.round((selectedTarget.hull / selectedTarget.maxHull) * 100)}%
+
+                    {/* Hull Integrity & TDC Solution Bars */}
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <div
+                        style={{
+                          flex: 1,
+                          height: 5,
+                          background: 'rgba(255,255,255,0.14)',
+                          borderRadius: 3,
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${Math.round((selectedTarget.hull / selectedTarget.maxHull) * 100)}%`,
+                            height: '100%',
+                            background: '#4ade80',
+                          }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="sr-tactical-btn active"
+                        style={{ padding: '3px 7px', fontSize: 9.5 }}
+                        onClick={() => engineRef.current?.setTargetHeading(selectedTarget.bearingDeg)}
+                      >
+                        ALIGN BOW
+                      </button>
+                      <button
+                        type="button"
+                        className="sr-tactical-btn"
+                        style={{ padding: '3px 7px', fontSize: 9.5 }}
+                        onClick={() => engineRef.current?.cycleSelectedTarget()}
+                      >
+                        NEXT ▸
+                      </button>
                     </div>
                   </div>
+                ) : (
+                  <div className="sr-mono" style={{ fontSize: 11, color: '#94a3b8' }}>
+                    TAP ANY SHIP OR SONAR CONTACT TO LOCK TARGET
+                  </div>
+                )}
+              </div>
+
+              {/* Center: Hull Status, DEFCON/Mission Banner, Time Compression & Extract */}
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
+                <div
+                  className="sr-hud-panel sr-pointer-auto"
+                  style={{
+                    padding: '5px 10px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <span className="sr-mono" style={{ fontSize: 11, fontWeight: 700, color: '#4ade80' }}>
+                    HULL {Math.round((p.hullIntegrity / p.maxHullIntegrity) * 100)}%
+                  </span>
+                  <span className="sr-mono" style={{ fontSize: 10, color: belowLayer ? '#38bdf8' : '#cbd5e1' }}>
+                    {belowLayer ? '🛡 BELOW LAYER' : `NOISE ${p.radiatedNoiseDb}dB`}
+                  </span>
+
+                  {/* Crash Dive Time Dilation: 1x / 2x / 4x */}
+                  <div style={{ display: 'flex', gap: 3 }}>
+                    {([1, 2, 4] as const).map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        className={`sr-tactical-btn ${timeScale === spd ? 'active' : ''}`}
+                        style={{ padding: '3px 7px', fontSize: 10 }}
+                        onClick={() => changeTimeScale(spd)}
+                      >
+                        {spd}x
+                      </button>
+                    ))}
+                  </div>
+
+                  {snapshot.mode === 'sandbox' && (
+                    <button
+                      type="button"
+                      className="sr-tactical-btn fire"
+                      style={{ padding: '4px 9px', fontSize: 10 }}
+                      onClick={() => setSpawnerOpen(true)}
+                    >
+                      + SPAWN SHIPS
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     className="sr-tactical-btn"
-                    onClick={() => engineRef.current?.cycleSelectedTarget()}
+                    style={{ padding: '4px 8px', fontSize: 10 }}
+                    onClick={toggleSound}
                   >
-                    NEXT TGT
+                    {soundOn ? '🔊' : '🔇'}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="sr-tactical-btn danger"
+                    style={{ padding: '4px 9px', fontSize: 10 }}
+                    onClick={handleExtractPatrol}
+                  >
+                    EXTRACT
                   </button>
                 </div>
-              ) : (
-                <div className="sr-mono" style={{ fontSize: 11, color: '#94a3b8' }}>
-                  NO TARGET LOCKED — TAP PING OR SONAR MAP
-                </div>
-              )}
-            </div>
 
-            {/* Incoming Torpedo Alert OR Status/Radio Ticker */}
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-              <div className="sr-hud-panel sr-mono" style={{ padding: '5px 10px', fontSize: 11 }}>
-                {snapshot.mode === 'open_world' && (
-                  <span style={{ color: snapshot.defcon <= 2 ? '#f87171' : '#38bdf8' }}>
-                    DEFCON {snapshot.defcon} • SUNK: {snapshot.sessionShipsSunk} (
-                    {(snapshot.sessionTonnageSunk / 1000).toFixed(0)}k TONS) • +{snapshot.sessionCreditsEarned} CR
-                  </span>
+                {/* Mission / DEFCON Score Pill */}
+                <div className="sr-hud-panel sr-mono" style={{ padding: '4px 10px', fontSize: 10.5 }}>
+                  {snapshot.mode === 'open_world' && (
+                    <span style={{ color: snapshot.defcon <= 2 ? '#f87171' : '#7dd3fc' }}>
+                      DEFCON {snapshot.defcon} • SUNK: {snapshot.sessionShipsSunk} (
+                      {(snapshot.sessionTonnageSunk / 1000).toFixed(0)}k T) • +
+                      {snapshot.sessionCreditsEarned} CR
+                    </span>
+                  )}
+                  {snapshot.mode === 'ww3_mission' && snapshot.objectives[0] && (
+                    <span style={{ color: '#fde047' }}>
+                      WW3 OBJECTIVE: {snapshot.objectives[0].currentCount} /{' '}
+                      {snapshot.objectives[0].requiredCount} PRIMARY TARGETS SUNK
+                    </span>
+                  )}
+                  {snapshot.mode === 'sandbox' && (
+                    <span style={{ color: '#67e8f9' }}>
+                      SANDBOX PROVING GROUNDS • SUNK: {snapshot.sessionShipsSunk}
+                    </span>
+                  )}
+                </div>
+
+                {incomingTorpedoes.length > 0 && (
+                  <div
+                    className="sr-hud-panel sr-mono sr-alert-blink"
+                    style={{
+                      padding: '6px 14px',
+                      background: 'rgba(153, 27, 27, 0.92)',
+                      borderColor: '#ef4444',
+                      color: '#fee2e2',
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                    }}
+                  >
+                    ⚠ {incomingTorpedoes.length} INCOMING TORPEDO! LAUNCH DECOY & CRASH DIVE!
+                  </div>
                 )}
-                {snapshot.mode === 'ww3_mission' && snapshot.objectives[0] && (
-                  <span style={{ color: '#fde047' }}>
-                    WW3 OBJECTIVE: {snapshot.objectives[0].currentCount} /{' '}
-                    {snapshot.objectives[0].requiredCount} PRIMARY TARGETS SUNK
-                  </span>
-                )}
-                {snapshot.mode === 'sandbox' && (
-                  <span style={{ color: '#67e8f9' }}>
-                    FREE-ROAM SANDBOX • SUNK: {snapshot.sessionShipsSunk} SHIPS
-                  </span>
+
+                {snapshot.recentEvents[0] && (
+                  <div
+                    className="sr-hud-panel sr-mono"
+                    style={{
+                      padding: '3px 10px',
+                      fontSize: 10,
+                      maxWidth: 440,
+                      textAlign: 'center',
+                      color:
+                        snapshot.recentEvents[0].severity === 'critical'
+                          ? '#fca5a5'
+                          : snapshot.recentEvents[0].severity === 'success'
+                            ? '#86efac'
+                            : '#bae6fd',
+                    }}
+                  >
+                    {snapshot.recentEvents[0].message}
+                  </div>
                 )}
               </div>
 
-              {incomingTorpedoes.length > 0 && (
-                <div
-                  className="sr-hud-panel sr-mono sr-alert-blink"
-                  style={{
-                    padding: '6px 12px',
-                    background: 'rgba(153, 27, 27, 0.9)',
-                    borderColor: '#ef4444',
-                    color: '#fee2e2',
-                    fontSize: 12,
-                    fontWeight: 700,
-                  }}
-                >
-                  ⚠ {incomingTorpedoes.length} INCOMING TORPEDO IN THE WATER! DEPLOY DECOY & EVADE!
-                </div>
-              )}
-
-              {snapshot.recentEvents[0] && (
-                <div
-                  className="sr-hud-panel sr-mono"
-                  style={{
-                    padding: '4px 10px',
-                    fontSize: 10,
-                    maxWidth: 420,
-                    color:
-                      snapshot.recentEvents[0].severity === 'critical'
-                        ? '#fca5a5'
-                        : snapshot.recentEvents[0].severity === 'success'
-                          ? '#86efac'
-                          : '#bae6fd',
-                  }}
-                >
-                  {snapshot.recentEvents[0].message}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* BOTTOM ROW: Dual-Thumb Mobile Helm/Dive Console (Left) & Weapons/Sonar Console (Right) */}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'flex-end',
-            gap: 8,
-            flexWrap: 'wrap',
-          }}
-        >
-          {/* LEFT: Helm Rudder, Propulsion Throttle & Dive Depth */}
-          <div
-            className="sr-hud-panel sr-pointer-auto"
-            style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}
-          >
-            {/* Rudder Steering */}
-            <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                onPointerDown={() => engineRef.current?.setRudderInput(-1)}
-                onPointerUp={() => engineRef.current?.setRudderInput(0)}
-                onPointerLeave={() => engineRef.current?.setRudderInput(0)}
-              >
-                ◄ PORT
-              </button>
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                onClick={() => {
-                  engineRef.current?.setRudderInput(0);
-                  engineRef.current?.setTargetHeading(p.headingDeg);
-                }}
-              >
-                STEADY
-              </button>
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                onPointerDown={() => engineRef.current?.setRudderInput(1)}
-                onPointerUp={() => engineRef.current?.setRudderInput(0)}
-                onPointerLeave={() => engineRef.current?.setRudderInput(0)}
-              >
-                STBD ►
-              </button>
-              <button
-                type="button"
-                className={`sr-tactical-btn ${p.silentRunning ? 'active' : ''}`}
-                onClick={() => engineRef.current?.toggleSilentRunning()}
-              >
-                {p.silentRunning ? 'SILENT ON' : 'SILENT'}
-              </button>
-            </div>
-
-            {/* Throttle & Depth Quick Controls */}
-            <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                onClick={() => engineRef.current?.stepThrottle(-1)}
-              >
-                SPD -
-              </button>
-              <span
-                className="sr-mono"
-                style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  minWidth: 82,
-                  textAlign: 'center',
-                  color: '#67e8f9',
-                }}
-              >
-                {THROTTLE_SHORT[p.throttle]}
-              </span>
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                onClick={() => engineRef.current?.stepThrottle(1)}
-              >
-                SPD +
-              </button>
-
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                onClick={() => engineRef.current?.setTargetDepth(16)}
-              >
-                16m PD
-              </button>
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                onClick={() =>
-                  engineRef.current?.setTargetDepth(snapshot.thermoclineDepthMeters + 30)
-                }
-              >
-                DEEP LYR
-              </button>
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                onClick={() => engineRef.current?.adjustTargetDepth(-20)}
-              >
-                UP 20m
-              </button>
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                onClick={() => engineRef.current?.adjustTargetDepth(20)}
-              >
-                DIVE 20m
-              </button>
-            </div>
-          </div>
-
-          {/* RIGHT: Torpedo Tubes, Wire Guidance, VLS Missiles, Active Ping & Decoy */}
-          <div
-            className="sr-hud-panel sr-pointer-auto"
-            style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}
-          >
-            {/* Torpedo Tube Status Indicators & Wire Steering */}
-            <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
-              {p.tubes.map((t) => (
-                <span
-                  key={t.index}
-                  className="sr-mono"
-                  style={{
-                    fontSize: 10,
-                    padding: '2px 6px',
-                    borderRadius: 4,
-                    background: t.ready ? 'rgba(34, 197, 94, 0.22)' : 'rgba(245, 158, 11, 0.2)',
-                    border: `1px solid ${t.ready ? '#22c55e' : '#f59e0b'}`,
-                    color: t.ready ? '#86efac' : '#fde68a',
-                  }}
-                >
-                  T{t.index} {t.ready ? 'RDY' : `${Math.ceil(t.reloadRemainingSec)}s`}
-                </span>
-              ))}
-
-              {activeWireTorpedoes.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    className="sr-tactical-btn active"
-                    onClick={() => engineRef.current?.steerWireTorpedoes(-12)}
-                  >
-                    WIRE ◄
-                  </button>
-                  <button
-                    type="button"
-                    className="sr-tactical-btn active"
-                    onClick={() => engineRef.current?.steerWireTorpedoes(12)}
-                  >
-                    WIRE ►
-                  </button>
-                </>
+              {/* Right: Always-Visible Live Mini-Sonar Radar */}
+              {viewMode !== 'sonar' && (
+                <CornerMiniSonar snapshot={snapshot} onExpandSonar={() => switchView('sonar')} />
               )}
             </div>
 
-            {/* Primary Weapon Fire & Countermeasure Triggers */}
-            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                disabled={p.activePingCooldownSec > 0}
-                onClick={() => engineRef.current?.triggerActivePing()}
-              >
-                PING {p.activePingCooldownSec > 0 ? `${Math.ceil(p.activePingCooldownSec)}s` : ''}
-              </button>
-
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                disabled={p.decoyCooldownSec > 0 || (!snapshot.sandbox.infiniteAmmo && p.decoyReserve <= 0)}
-                onClick={() => engineRef.current?.deployDecoy()}
-              >
-                DECOY ({snapshot.sandbox.infiniteAmmo ? '∞' : p.decoyReserve})
-              </button>
-
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                disabled={
-                  p.vlsCooldownSec > 0 || (!snapshot.sandbox.infiniteAmmo && p.harpoonReserve <= 0)
-                }
-                onClick={() => engineRef.current?.fireVlsMissile('ugm84_harpoon')}
-              >
-                HARPOON ({snapshot.sandbox.infiniteAmmo ? '∞' : p.harpoonReserve})
-              </button>
-
-              <button
-                type="button"
-                className="sr-tactical-btn"
-                disabled={
-                  p.vlsCooldownSec > 0 || (!snapshot.sandbox.infiniteAmmo && p.tomahawkReserve <= 0)
-                }
-                onClick={() => engineRef.current?.fireVlsMissile('tomahawk_strike')}
-              >
-                TOMAHAWK ({snapshot.sandbox.infiniteAmmo ? '∞' : p.tomahawkReserve})
-              </button>
-
-              <button
-                type="button"
-                className="sr-tactical-btn fire"
-                disabled={!p.tubes.some((t) => t.ready)}
-                onClick={() => engineRef.current?.fireTorpedo()}
-              >
-                FIRE MK-48 ({snapshot.sandbox.infiniteAmmo ? '∞' : p.torpedoReserve})
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Sandbox Spawner & Environment Drawer */}
-      <SandboxSpawnerModal
-        isOpen={spawnerOpen}
-        settings={snapshot.sandbox}
-        onClose={() => setSpawnerOpen(false)}
-        onSpawnVessel={(bpId, count) => engineRef.current?.spawnSandboxVessel(bpId, count)}
-        onSpawnCarrierGroup={() => engineRef.current?.spawnCarrierStrikeGroup()}
-        onUpdateSettings={(patch) => engineRef.current?.updateSandboxSettings(patch)}
-      />
-
-      {/* Patrol / WW3 Mission Debrief Overlay */}
-      {debriefOpen && (
-        <div
-          className="sr-pointer-auto"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            zIndex: 30,
-            background: 'rgba(2, 8, 19, 0.86)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-        >
-          <div
-            className="sr-glass-card"
-            style={{
-              maxWidth: 460,
-              width: '100%',
-              padding: 24,
-              textAlign: 'center',
-              border: '1px solid rgba(0, 229, 255, 0.45)',
-            }}
-          >
-            <div className="sr-badge-pill" style={{ marginBottom: 10 }}>
-              {snapshot.missionStatus === 'failed'
-                ? 'SUBMARINE LOST IN ACTION'
-                : snapshot.missionStatus === 'victory'
-                  ? 'WW3 MISSION ACCOMPLISHED'
-                  : 'PATROL EXTRACTION COMPLETE'}
-            </div>
-            <h2 style={{ margin: '6px 0 14px', fontSize: 22 }}>AFTER-ACTION REPORT</h2>
+            {/* BOTTOM COCKPIT DECK: Left Crash-Dive Gauges | Center Station Toolbar | Right Modern Weapons */}
             <div
-              className="sr-mono"
               style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: 10,
-                marginBottom: 20,
-                textAlign: 'left',
-                background: 'rgba(3, 15, 31, 0.75)',
-                padding: 14,
-                borderRadius: 10,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-end',
+                gap: 8,
+                flexWrap: 'wrap',
               }}
             >
-              <div>VESSELS SUNK:</div>
-              <div style={{ textAlign: 'right', color: '#38bdf8' }}>{snapshot.sessionShipsSunk}</div>
-              <div>TONNAGE SUNK:</div>
-              <div style={{ textAlign: 'right', color: '#38bdf8' }}>
-                {snapshot.sessionTonnageSunk.toLocaleString()} TONS
+              {/* BOTTOM-LEFT: Interactive Compass + Reactor Telegraph + Visual Depth Gauge */}
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6 }}>
+                <InteractiveCompassDial
+                  headingDeg={p.headingDeg}
+                  targetHeadingDeg={p.targetHeadingDeg}
+                  vessels={snapshot.vessels}
+                  selectedTargetId={snapshot.selectedTargetId}
+                  onSetCourse={(deg) => engineRef.current?.setTargetHeading(deg)}
+                  onNudgeRudder={(dir) => engineRef.current?.setRudderInput(dir)}
+                />
+
+                <ModernTelegraphThrottle
+                  throttle={p.throttle}
+                  speedKnots={p.speedKnots}
+                  silentRunning={p.silentRunning}
+                  cavitating={p.cavitating}
+                  onSelectThrottle={(th) => engineRef.current?.setThrottle(th)}
+                  onToggleSilent={() => engineRef.current?.toggleSilentRunning()}
+                />
+
+                <InteractiveDepthLadder
+                  depthMeters={p.depthMeters}
+                  targetDepthMeters={p.targetDepthMeters}
+                  thermoclineDepthMeters={snapshot.thermoclineDepthMeters}
+                  maxSafeDepthMeters={snapshot.seaFloorDepthMeters - 12}
+                  onSetDepth={(dep) => engineRef.current?.setTargetDepth(dep)}
+                  onCrashDive={() => engineRef.current?.crashDive()}
+                />
               </div>
-              <div>CREDITS EARNED:</div>
-              <div style={{ textAlign: 'right', color: '#4ade80' }}>
-                +{snapshot.sessionCreditsEarned.toLocaleString()} CR
-              </div>
-              <div>HULL INTEGRITY:</div>
-              <div style={{ textAlign: 'right' }}>
-                {Math.round((p.hullIntegrity / p.maxHullIntegrity) * 100)}%
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-              {snapshot.missionStatus === 'active' && (
+
+              {/* BOTTOM-CENTER: Crash Dive Station Switcher Dock */}
+              <div
+                className="sr-hud-panel sr-pointer-auto"
+                style={{ padding: 6, display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}
+              >
                 <button
                   type="button"
-                  className="sr-tactical-btn"
-                  onClick={() => {
-                    engineRef.current?.setPaused(false);
-                    setDebriefOpen(false);
-                  }}
+                  className={`sr-tactical-btn ${viewMode === 'orbit' ? 'active' : ''}`}
+                  onClick={() => switchView('orbit')}
                 >
-                  RESUME PATROL
+                  3D SUB
                 </button>
-              )}
-              <button
-                type="button"
-                className="sr-tactical-btn active"
-                onClick={onExitToCommandCenter}
+                {viewMode === 'orbit' && orbitIsOffset && (
+                  <button
+                    type="button"
+                    className="sr-tactical-btn"
+                    onClick={() => sceneCtrlRef.current?.resetOrbitBehindSub()}
+                  >
+                    RE-CENTER
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`sr-tactical-btn ${viewMode === 'periscope' ? 'active' : ''}`}
+                  onClick={() => switchView('periscope')}
+                >
+                  <span
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: '50%',
+                      background: p.depthMeters <= 22 ? '#22c55e' : '#64748b',
+                      display: 'inline-block',
+                    }}
+                  />
+                  PERISCOPE
+                </button>
+                <button
+                  type="button"
+                  className={`sr-tactical-btn ${viewMode === 'sonar' ? 'active' : ''}`}
+                  onClick={() => switchView('sonar')}
+                >
+                  SONAR MAP
+                </button>
+                {snapshot.followedProjectileId && (
+                  <button
+                    type="button"
+                    className={`sr-tactical-btn ${viewMode === 'weapon' ? 'active' : ''}`}
+                    onClick={() => switchView('weapon')}
+                  >
+                    WEAPON CAM
+                  </button>
+                )}
+              </div>
+
+              {/* BOTTOM-RIGHT: Modern SSN Weapons & Countermeasures Console */}
+              <div
+                className="sr-hud-panel sr-pointer-auto"
+                style={{
+                  padding: 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  alignItems: 'flex-end',
+                }}
               >
-                RETURN TO NAVAL COMMAND
-              </button>
+                {/* Graphical Torpedo Tube Bank + Live Wire-Guidance Steer */}
+                <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {p.tubes.map((t) => (
+                    <div
+                      key={t.index}
+                      className="sr-mono"
+                      style={{
+                        fontSize: 10,
+                        padding: '3px 7px',
+                        borderRadius: 5,
+                        background: t.ready
+                          ? 'rgba(34, 197, 94, 0.24)'
+                          : 'rgba(245, 158, 11, 0.2)',
+                        border: `1px solid ${t.ready ? '#22c55e' : '#f59e0b'}`,
+                        color: t.ready ? '#86efac' : '#fde68a',
+                        fontWeight: 700,
+                      }}
+                    >
+                      T{t.index} {t.ready ? 'RDY' : `${Math.ceil(t.reloadRemainingSec)}s`}
+                    </div>
+                  ))}
+
+                  {activeWireTorpedoes.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        className="sr-tactical-btn active"
+                        onClick={() => engineRef.current?.steerWireTorpedoes(-12)}
+                      >
+                        WIRE ◄
+                      </button>
+                      <button
+                        type="button"
+                        className="sr-tactical-btn active"
+                        onClick={() => engineRef.current?.steerWireTorpedoes(12)}
+                      >
+                        WIRE ►
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {/* VLS Cruise Missiles + Sonar Ping + Decoy Row */}
+                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="sr-tactical-btn"
+                    disabled={p.activePingCooldownSec > 0}
+                    onClick={() => engineRef.current?.triggerActivePing()}
+                  >
+                    PING {p.activePingCooldownSec > 0 ? `${Math.ceil(p.activePingCooldownSec)}s` : ''}
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`sr-tactical-btn ${incomingTorpedoes.length > 0 ? 'danger sr-alert-blink' : ''}`}
+                    disabled={
+                      p.decoyCooldownSec > 0 ||
+                      (!snapshot.sandbox.infiniteAmmo && p.decoyReserve <= 0)
+                    }
+                    onClick={() => engineRef.current?.deployDecoy()}
+                  >
+                    DECOY ({snapshot.sandbox.infiniteAmmo ? '∞' : p.decoyReserve})
+                  </button>
+
+                  <button
+                    type="button"
+                    className="sr-tactical-btn"
+                    disabled={
+                      p.vlsCooldownSec > 0 ||
+                      (!snapshot.sandbox.infiniteAmmo && p.harpoonReserve <= 0)
+                    }
+                    onClick={() => handleLaunchMissile('ugm84_harpoon')}
+                  >
+                    VLS HARPOON ({snapshot.sandbox.infiniteAmmo ? '∞' : p.harpoonReserve})
+                  </button>
+
+                  <button
+                    type="button"
+                    className="sr-tactical-btn"
+                    disabled={
+                      p.vlsCooldownSec > 0 ||
+                      (!snapshot.sandbox.infiniteAmmo && p.tomahawkReserve <= 0)
+                    }
+                    onClick={() => handleLaunchMissile('tomahawk_strike')}
+                  >
+                    VLS TOMAHAWK ({snapshot.sandbox.infiniteAmmo ? '∞' : p.tomahawkReserve})
+                  </button>
+                </div>
+
+                {/* Big Tactile Primary Mk-48 ADCAP Fire Trigger */}
+                <button
+                  type="button"
+                  className="sr-tactical-btn fire"
+                  style={{ width: '100%', padding: '10px 16px', fontSize: 13 }}
+                  disabled={!p.tubes.some((t) => t.ready)}
+                  onClick={() => engineRef.current?.fireTorpedo()}
+                >
+                  FIRE MK-48 ADCAP ({snapshot.sandbox.infiniteAmmo ? '∞' : p.torpedoReserve})
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+
+          {/* Sandbox Spawner & Environment Drawer */}
+          <SandboxSpawnerModal
+            isOpen={spawnerOpen}
+            settings={snapshot.sandbox}
+            onClose={() => setSpawnerOpen(false)}
+            onSpawnVessel={(bpId, count) => engineRef.current?.spawnSandboxVessel(bpId, count)}
+            onSpawnCarrierGroup={() => engineRef.current?.spawnCarrierStrikeGroup()}
+            onUpdateSettings={(patch) => engineRef.current?.updateSandboxSettings(patch)}
+          />
+
+          {/* Patrol / WW3 Mission Debrief Overlay */}
+          {debriefOpen && (
+            <div
+              className="sr-pointer-auto"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                zIndex: 70,
+                background: 'rgba(2, 8, 19, 0.88)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 20,
+              }}
+            >
+              <div
+                className="sr-glass-card"
+                style={{
+                  maxWidth: 460,
+                  width: '100%',
+                  padding: 24,
+                  textAlign: 'center',
+                  border: '1px solid rgba(0, 229, 255, 0.45)',
+                }}
+              >
+                <div className="sr-badge-pill" style={{ marginBottom: 10 }}>
+                  {snapshot.missionStatus === 'failed'
+                    ? 'SUBMARINE LOST IN ACTION'
+                    : snapshot.missionStatus === 'victory'
+                      ? 'WW3 MISSION ACCOMPLISHED'
+                      : 'PATROL EXTRACTION COMPLETE'}
+                </div>
+                <h2 style={{ margin: '6px 0 14px', fontSize: 22 }}>AFTER-ACTION REPORT</h2>
+                <div
+                  className="sr-mono"
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: 10,
+                    marginBottom: 20,
+                    textAlign: 'left',
+                    background: 'rgba(3, 15, 31, 0.75)',
+                    padding: 14,
+                    borderRadius: 10,
+                  }}
+                >
+                  <div>VESSELS SUNK:</div>
+                  <div style={{ textAlign: 'right', color: '#38bdf8' }}>
+                    {snapshot.sessionShipsSunk}
+                  </div>
+                  <div>TONNAGE SUNK:</div>
+                  <div style={{ textAlign: 'right', color: '#38bdf8' }}>
+                    {snapshot.sessionTonnageSunk.toLocaleString()} TONS
+                  </div>
+                  <div>CREDITS EARNED:</div>
+                  <div style={{ textAlign: 'right', color: '#4ade80' }}>
+                    +{snapshot.sessionCreditsEarned.toLocaleString()} CR
+                  </div>
+                  <div>HULL INTEGRITY:</div>
+                  <div style={{ textAlign: 'right' }}>
+                    {Math.round((p.hullIntegrity / p.maxHullIntegrity) * 100)}%
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+                  {snapshot.missionStatus === 'active' && (
+                    <button
+                      type="button"
+                      className="sr-tactical-btn"
+                      onClick={() => {
+                        engineRef.current?.setPaused(false);
+                        setDebriefOpen(false);
+                      }}
+                    >
+                      RESUME PATROL
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="sr-tactical-btn active"
+                    onClick={onExitToCommandCenter}
+                  >
+                    RETURN TO NAVAL COMMAND
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

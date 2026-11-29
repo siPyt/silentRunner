@@ -1,0 +1,683 @@
+import React, { useRef } from 'react';
+import type { ProjectedVesselMarker } from '@/game/renderer/SubmarineSceneController';
+import type { ThrottleSetting, WorldSnapshot } from '@/types/game';
+
+/**
+ * 1. Crash Dive-Inspired Modern Digital Gyrocompass Dial
+ * Tap or drag anywhere on the ring to set exact submarine course!
+ * Also displays bearing pips for all detected ships & locked target on the outer bezel.
+ */
+interface InteractiveCompassProps {
+  headingDeg: number;
+  targetHeadingDeg: number;
+  vessels: WorldSnapshot['vessels'];
+  selectedTargetId: string | null;
+  onSetCourse: (deg: number) => void;
+  onNudgeRudder: (dir: -1 | 0 | 1) => void;
+}
+
+export const InteractiveCompassDial: React.FC<InteractiveCompassProps> = ({
+  headingDeg,
+  targetHeadingDeg,
+  vessels,
+  selectedTargetId,
+  onSetCourse,
+  onNudgeRudder,
+}) => {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const draggingRef = useRef(false);
+
+  const updateCourseFromPointer = (clientX: number, clientY: number) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const dx = clientX - (rect.left + rect.width / 2);
+    const dy = clientY - (rect.top + rect.height / 2);
+    if (Math.hypot(dx, dy) < 8) return;
+    const deg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+    onSetCourse(Math.round(deg));
+  };
+
+  const cmdRad = (targetHeadingDeg * Math.PI) / 180;
+
+  return (
+    <div
+      className="sr-hud-panel sr-pointer-auto"
+      style={{
+        padding: '8px 10px',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 5,
+      }}
+    >
+      <div className="sr-mono" style={{ fontSize: 10, color: '#67e8f9', fontWeight: 700 }}>
+        HDG {String(Math.round(headingDeg)).padStart(3, '0')}° →{' '}
+        <span style={{ color: '#fbbf24' }}>
+          {String(Math.round(targetHeadingDeg)).padStart(3, '0')}°
+        </span>
+      </div>
+
+      <svg
+        ref={svgRef}
+        width="124"
+        height="124"
+        viewBox="0 0 124 124"
+        style={{ cursor: 'pointer', touchAction: 'none' }}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          draggingRef.current = true;
+          (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+          updateCourseFromPointer(e.clientX, e.clientY);
+        }}
+        onPointerMove={(e) => {
+          if (!draggingRef.current) return;
+          updateCourseFromPointer(e.clientX, e.clientY);
+        }}
+        onPointerUp={() => {
+          draggingRef.current = false;
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+        }}
+      >
+        {/* Outer glass bezel */}
+        <circle
+          cx="62"
+          cy="62"
+          r="56"
+          fill="rgba(2, 12, 26, 0.92)"
+          stroke="rgba(0, 229, 255, 0.42)"
+          strokeWidth="2"
+        />
+        <circle
+          cx="62"
+          cy="62"
+          r="43"
+          fill="none"
+          stroke="rgba(0, 229, 255, 0.16)"
+          strokeWidth="1"
+          strokeDasharray="3 3"
+        />
+
+        {/* Degree tick marks every 30 deg */}
+        {Array.from({ length: 12 }, (_, idx) => {
+          const a = (idx * 30 * Math.PI) / 180;
+          const inner = idx % 3 === 0 ? 46 : 50;
+          return (
+            <line
+              key={idx}
+              x1={62 + Math.sin(a) * inner}
+              y1={62 - Math.cos(a) * inner}
+              x2={62 + Math.sin(a) * 55}
+              y2={62 - Math.cos(a) * 55}
+              stroke={idx % 3 === 0 ? '#7dd3fc' : 'rgba(125, 211, 252, 0.4)'}
+              strokeWidth={idx % 3 === 0 ? 1.8 : 1}
+            />
+          );
+        })}
+
+        {/* Cardinal labels */}
+        <text x="62" y="18" textAnchor="middle" fill="#38bdf8" fontSize="10" fontFamily="monospace" fontWeight="bold">
+          N
+        </text>
+        <text x="108" y="65" textAnchor="middle" fill="#7dd3fc" fontSize="9" fontFamily="monospace">
+          E
+        </text>
+        <text x="62" y="113" textAnchor="middle" fill="#7dd3fc" fontSize="9" fontFamily="monospace">
+          S
+        </text>
+        <text x="16" y="65" textAnchor="middle" fill="#7dd3fc" fontSize="9" fontFamily="monospace">
+          W
+        </text>
+
+        {/* Contact Bearing Pips on outer rim */}
+        {vessels
+          .filter((v) => !v.destroyed && v.detected)
+          .map((v) => {
+            const bRad = (v.bearingDeg * Math.PI) / 180;
+            const px = 62 + Math.sin(bRad) * 53;
+            const py = 62 - Math.cos(bRad) * 53;
+            const isSel = v.id === selectedTargetId;
+            return (
+              <circle
+                key={v.id}
+                cx={px}
+                cy={py}
+                r={isSel ? 4.5 : 2.8}
+                fill={isSel ? '#ef4444' : v.category === 'civilian' ? '#fbbf24' : '#fb7185'}
+                stroke={isSel ? '#ffffff' : 'none'}
+                strokeWidth={1.2}
+              />
+            );
+          })}
+
+        {/* Commanded Target Heading Bug (Amber dashed line + outer triangle) */}
+        <line
+          x1="62"
+          y1="62"
+          x2={62 + Math.sin(cmdRad) * 48}
+          y2={62 - Math.cos(cmdRad) * 48}
+          stroke="#fbbf24"
+          strokeWidth="1.6"
+          strokeDasharray="3 3"
+        />
+        <circle
+          cx={62 + Math.sin(cmdRad) * 48}
+          cy={62 - Math.cos(cmdRad) * 48}
+          r="4"
+          fill="#f59e0b"
+        />
+
+        {/* Actual Submarine Heading Silhouette & Needle */}
+        <g transform={`translate(62, 62) rotate(${headingDeg})`}>
+          <line x1="0" y1="14" x2="0" y2="-42" stroke="#00e5ff" strokeWidth="2.4" />
+          <polygon points="0,-46 -4.5,-36 4.5,-36" fill="#00e5ff" />
+          {/* Miniature SSN hull icon */}
+          <rect x="-3.5" y="-14" width="7" height="26" rx="3.5" fill="#38bdf8" opacity="0.85" />
+        </g>
+      </svg>
+
+      {/* Manual Rudder Hold Buttons */}
+      <div style={{ display: 'flex', gap: 4, width: '100%' }}>
+        <button
+          type="button"
+          className="sr-tactical-btn"
+          style={{ flex: 1, padding: '5px 4px', fontSize: 10 }}
+          onPointerDown={() => onNudgeRudder(-1)}
+          onPointerUp={() => onNudgeRudder(0)}
+          onPointerLeave={() => onNudgeRudder(0)}
+        >
+          ◄ PORT
+        </button>
+        <button
+          type="button"
+          className="sr-tactical-btn"
+          style={{ flex: 1, padding: '5px 4px', fontSize: 10 }}
+          onPointerDown={() => onNudgeRudder(1)}
+          onPointerUp={() => onNudgeRudder(0)}
+          onPointerLeave={() => onNudgeRudder(0)}
+        >
+          STBD ►
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * 2. Crash Dive-Inspired Interactive Vertical Hydrostatic Depth Gauge + CRASH DIVE Button!
+ * Shows Surface (0m), Periscope (18m), VLS Missile Max (55m), Thermocline Layer (~105m), and Crush Zone!
+ */
+interface InteractiveDepthLadderProps {
+  depthMeters: number;
+  targetDepthMeters: number;
+  thermoclineDepthMeters: number;
+  maxSafeDepthMeters: number;
+  onSetDepth: (depthMeters: number) => void;
+  onCrashDive: () => void;
+}
+
+export const InteractiveDepthLadder: React.FC<InteractiveDepthLadderProps> = ({
+  depthMeters,
+  targetDepthMeters,
+  thermoclineDepthMeters,
+  maxSafeDepthMeters,
+  onSetDepth,
+  onCrashDive,
+}) => {
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+  const gaugeMax = Math.min(360, maxSafeDepthMeters);
+
+  const setFromY = (clientY: number) => {
+    const el = barRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
+    onSetDepth(Math.round(frac * gaugeMax));
+  };
+
+  const actualPct = Math.min(100, (depthMeters / gaugeMax) * 100);
+  const targetPct = Math.min(100, (targetDepthMeters / gaugeMax) * 100);
+  const layerPct = Math.min(100, (thermoclineDepthMeters / gaugeMax) * 100);
+  const vlsPct = Math.min(100, (55 / gaugeMax) * 100);
+
+  return (
+    <div
+      className="sr-hud-panel sr-pointer-auto"
+      style={{
+        padding: '8px 9px',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 6,
+      }}
+    >
+      <div className="sr-mono" style={{ fontSize: 10, color: '#67e8f9', fontWeight: 700 }}>
+        DEP {Math.round(depthMeters)}m
+      </div>
+
+      <div style={{ display: 'flex', gap: 6, alignItems: 'stretch' }}>
+        {/* Draggable Vertical Depth Column */}
+        <div
+          ref={barRef}
+          style={{
+            position: 'relative',
+            width: 34,
+            height: 132,
+            borderRadius: 6,
+            background: 'linear-gradient(180deg, #0b5269 0%, #05263b 45%, #020c1a 88%, #450a0a 100%)',
+            border: '1px solid rgba(0, 229, 255, 0.38)',
+            cursor: 'ns-resize',
+            touchAction: 'none',
+            overflow: 'hidden',
+          }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            draggingRef.current = true;
+            (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+            setFromY(e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (!draggingRef.current) return;
+            setFromY(e.clientY);
+          }}
+          onPointerUp={() => {
+            draggingRef.current = false;
+          }}
+          onPointerCancel={() => {
+            draggingRef.current = false;
+          }}
+        >
+          {/* Periscope Band (0 - 20m) */}
+          <div
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              height: `${(20 / gaugeMax) * 100}%`,
+              background: 'rgba(34, 197, 94, 0.25)',
+              borderBottom: '1px dashed #4ade80',
+            }}
+          />
+
+          {/* 55m VLS Max Launch Line */}
+          <div
+            style={{
+              position: 'absolute',
+              top: `${vlsPct}%`,
+              left: 0,
+              right: 0,
+              borderBottom: '1px dotted rgba(251, 191, 36, 0.7)',
+            }}
+          />
+
+          {/* Thermocline Shimmer Band */}
+          <div
+            style={{
+              position: 'absolute',
+              top: `${Math.max(0, layerPct - 3)}%`,
+              left: 0,
+              right: 0,
+              height: '7%',
+              background: 'rgba(0, 229, 255, 0.32)',
+              borderTop: '1px solid #22d3ee',
+              borderBottom: '1px solid #22d3ee',
+            }}
+          />
+
+          {/* Commanded Depth Bug (Amber bar) */}
+          <div
+            style={{
+              position: 'absolute',
+              top: `calc(${targetPct}% - 2px)`,
+              left: 0,
+              right: 0,
+              height: 4,
+              background: '#f59e0b',
+            }}
+          />
+
+          {/* Current Submarine Depth Indicator (Bright Cyan Chevron/Bar) */}
+          <div
+            style={{
+              position: 'absolute',
+              top: `calc(${actualPct}% - 3px)`,
+              left: 2,
+              right: 2,
+              height: 6,
+              borderRadius: 3,
+              background: '#00e5ff',
+              boxShadow: '0 0 8px #00e5ff',
+            }}
+          />
+        </div>
+
+        {/* Quick Modern Depth Presets */}
+        <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 4 }}>
+          <button
+            type="button"
+            className="sr-tactical-btn"
+            style={{ padding: '4px 7px', fontSize: 10 }}
+            onClick={() => onSetDepth(0)}
+          >
+            SURF 0m
+          </button>
+          <button
+            type="button"
+            className="sr-tactical-btn"
+            style={{ padding: '4px 7px', fontSize: 10 }}
+            onClick={() => onSetDepth(16)}
+          >
+            PERI 16m
+          </button>
+          <button
+            type="button"
+            className="sr-tactical-btn"
+            style={{ padding: '4px 7px', fontSize: 10 }}
+            onClick={() => onSetDepth(42)}
+          >
+            VLS 42m
+          </button>
+          <button
+            type="button"
+            className="sr-tactical-btn danger"
+            style={{ padding: '5px 7px', fontSize: 10, fontWeight: 800 }}
+            onClick={onCrashDive}
+          >
+            CRASH DIVE
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * 3. Modern Nuclear Reactor / Pump-Jet Engine Order Telegraph (EOT)
+ * Direct one-tap speed notches just like Crash Dive!
+ */
+interface ModernTelegraphProps {
+  throttle: ThrottleSetting;
+  speedKnots: number;
+  silentRunning: boolean;
+  cavitating: boolean;
+  onSelectThrottle: (t: ThrottleSetting) => void;
+  onToggleSilent: () => void;
+}
+
+const TELEGRAPH_RUNGS: Array<{ id: ThrottleSetting; label: string }> = [
+  { id: 'FLANK', label: 'FLANK' },
+  { id: 'AHEAD_FULL', label: 'FULL' },
+  { id: 'AHEAD_STD', label: 'STD' },
+  { id: 'AHEAD_1_3', label: '1/3' },
+  { id: 'ALL_STOP', label: 'STOP' },
+  { id: 'BACK_FULL', label: 'REV' },
+];
+
+export const ModernTelegraphThrottle: React.FC<ModernTelegraphProps> = ({
+  throttle,
+  speedKnots,
+  silentRunning,
+  cavitating,
+  onSelectThrottle,
+  onToggleSilent,
+}) => {
+  return (
+    <div
+      className="sr-hud-panel sr-pointer-auto"
+      style={{
+        padding: '8px 8px',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 3,
+      }}
+    >
+      <div
+        className="sr-mono"
+        style={{
+          fontSize: 10,
+          fontWeight: 700,
+          color: cavitating ? '#fb923c' : '#67e8f9',
+        }}
+      >
+        {speedKnots.toFixed(1)} KT {cavitating ? '• CAV!' : ''}
+      </div>
+
+      {TELEGRAPH_RUNGS.map((rung) => {
+        const active = throttle === rung.id;
+        return (
+          <button
+            key={rung.id}
+            type="button"
+            className={`sr-tactical-btn ${active ? (rung.id === 'FLANK' ? 'fire' : 'active') : ''}`}
+            style={{ width: 62, padding: '3.5px 6px', fontSize: 10 }}
+            onClick={() => onSelectThrottle(rung.id)}
+          >
+            {rung.label}
+          </button>
+        );
+      })}
+
+      <button
+        type="button"
+        className={`sr-tactical-btn ${silentRunning ? 'active' : ''}`}
+        style={{
+          width: 62,
+          padding: '4px 4px',
+          fontSize: 9,
+          marginTop: 2,
+          borderColor: silentRunning ? '#22d3ee' : undefined,
+        }}
+        onClick={onToggleSilent}
+      >
+        {silentRunning ? 'QUIET ON' : 'SILENT'}
+      </button>
+    </div>
+  );
+};
+
+/**
+ * 4. Always-Visible Corner Mini-Sonar Radar (Tap to open Full Tactical Sonar Plot)
+ */
+interface CornerMiniSonarProps {
+  snapshot: WorldSnapshot;
+  onExpandSonar: () => void;
+}
+
+export const CornerMiniSonar: React.FC<CornerMiniSonarProps> = ({ snapshot, onExpandSonar }) => {
+  const range = 3600;
+  const rPx = 46;
+  const scale = rPx / range;
+  const p = snapshot.player;
+
+  return (
+    <div
+      className="sr-hud-panel sr-pointer-auto"
+      onClick={onExpandSonar}
+      title="Tap to open full-screen AN/BQQ-10 Tactical Sonar Map"
+      style={{
+        padding: 6,
+        cursor: 'pointer',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 2,
+      }}
+    >
+      <svg width="104" height="104" viewBox="0 0 104 104">
+        <circle
+          cx="52"
+          cy="52"
+          r={rPx}
+          fill="rgba(2, 14, 28, 0.92)"
+          stroke="rgba(0, 229, 255, 0.45)"
+          strokeWidth="1.5"
+        />
+        <circle
+          cx="52"
+          cy="52"
+          r={rPx * 0.5}
+          fill="none"
+          stroke="rgba(0, 229, 255, 0.16)"
+          strokeDasharray="2 3"
+        />
+
+        {/* Own heading cone */}
+        <g transform={`translate(52, 52) rotate(${p.headingDeg})`}>
+          <polygon points="0,0 -14,-44 14,-44" fill="rgba(0, 229, 255, 0.11)" />
+          <line x1="0" y1="0" x2="0" y2="-16" stroke="#00e5ff" strokeWidth="2" />
+          <circle cx="0" cy="0" r="2.8" fill="#00e5ff" />
+        </g>
+
+        {/* Vessels */}
+        {snapshot.vessels
+          .filter((v) => !v.destroyed && v.detected)
+          .map((v) => {
+            const dx = (v.position.x - p.position.x) * scale;
+            const dy = (v.position.z - p.position.z) * scale;
+            const dist = Math.hypot(dx, dy);
+            const clampFactor = dist > rPx - 4 ? (rPx - 4) / dist : 1;
+            const sx = 52 + dx * clampFactor;
+            const sy = 52 + dy * clampFactor;
+            const isSel = v.id === snapshot.selectedTargetId;
+            return (
+              <g key={v.id}>
+                <circle
+                  cx={sx}
+                  cy={sy}
+                  r={isSel ? 4 : 2.8}
+                  fill={v.category === 'civilian' ? '#fbbf24' : '#f43f5e'}
+                  stroke={isSel ? '#ffffff' : 'none'}
+                  strokeWidth="1.2"
+                />
+              </g>
+            );
+          })}
+
+        {/* Active Torpedoes & Missiles */}
+        {snapshot.projectiles.map((pr) => {
+          const dx = (pr.position.x - p.position.x) * scale;
+          const dy = (pr.position.z - p.position.z) * scale;
+          if (Math.hypot(dx, dy) > rPx) return null;
+          return (
+            <circle
+              key={pr.id}
+              cx={52 + dx}
+              cy={52 + dy}
+              r="2.2"
+              fill={pr.ownerId === 'player' ? '#4ade80' : '#ef4444'}
+            />
+          );
+        })}
+      </svg>
+      <span className="sr-mono" style={{ fontSize: 9, color: '#67e8f9' }}>
+        SONAR MAP ⤢
+      </span>
+    </div>
+  );
+};
+
+/**
+ * 5. Floating 3D Target Reticles & Off-Screen Edge Arrows (Tap any marker to Lock!)
+ */
+interface FloatingTargetOverlayProps {
+  markers: ProjectedVesselMarker[];
+  onSelectTarget: (id: string) => void;
+}
+
+export const FloatingTargetMarkers: React.FC<FloatingTargetOverlayProps> = ({
+  markers,
+  onSelectTarget,
+}) => {
+  return (
+    <div style={{ position: 'absolute', inset: 0, zIndex: 6, pointerEvents: 'none' }}>
+      {markers.map((m) => {
+        const color = m.isSelected
+          ? '#00e5ff'
+          : m.isMissionTarget
+            ? '#facc15'
+            : m.category === 'civilian'
+              ? '#fbbf24'
+              : '#fb7185';
+
+        return (
+          <div
+            key={m.id}
+            className="sr-pointer-auto"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectTarget(m.id);
+            }}
+            style={{
+              position: 'absolute',
+              left: m.xPx,
+              top: m.yPx,
+              transform: 'translate(-50%, -50%)',
+              cursor: 'pointer',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              opacity: m.onScreen ? 0.96 : 0.72,
+            }}
+          >
+            {/* Tactical Diamond / Bracket */}
+            <div
+              style={{
+                width: m.isSelected ? 26 : 18,
+                height: m.isSelected ? 26 : 18,
+                border: `2px solid ${color}`,
+                transform: 'rotate(45deg)',
+                boxShadow: m.isSelected ? `0 0 12px ${color}` : '0 0 6px rgba(0,0,0,0.8)',
+                background: m.isSelected ? 'rgba(0, 229, 255, 0.14)' : 'transparent',
+              }}
+            />
+            <div
+              className="sr-mono"
+              style={{
+                marginTop: 5,
+                padding: '2px 6px',
+                borderRadius: 4,
+                background: 'rgba(2, 10, 22, 0.82)',
+                border: `1px solid ${color}`,
+                color: '#f8fafc',
+                fontSize: 9.5,
+                whiteSpace: 'nowrap',
+                textAlign: 'center',
+              }}
+            >
+              <span style={{ color, fontWeight: 700 }}>
+                {m.onScreen ? '' : '◄ '}
+                {m.label}
+              </span>{' '}
+              • {(m.rangeMeters / 1000).toFixed(2)}km
+              {m.isSelected && (
+                <div
+                  style={{
+                    marginTop: 2,
+                    width: '100%',
+                    height: 3,
+                    background: 'rgba(255,255,255,0.18)',
+                    borderRadius: 2,
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${m.hullPct}%`,
+                      height: '100%',
+                      background: m.hullPct < 35 ? '#ef4444' : '#4ade80',
+                      borderRadius: 2,
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};

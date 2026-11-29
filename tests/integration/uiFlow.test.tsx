@@ -33,10 +33,17 @@ describe('Full UI & 3D Model Verification — CommandCenterPage to CombatArenaPa
 
     fireEvent.click(deployButtons[0]!);
 
-    // Verify CombatArenaPage HUD mounted with live submarine telemetry & weapon controls
-    const fireBtn = await screen.findByText(/FIRE MK-48/i);
+    // Verify CombatArenaPage HUD mounted with Crash-Dive gauges, telegraph, time scale & modern weapons
+    const fireBtn = await screen.findByText(/FIRE MK-48 ADCAP/i);
     expect(fireBtn).toBeTruthy();
     fireEvent.click(fireBtn);
+
+    // Test Crash Dive modern controls: ALIGN BOW, FLANK telegraph, 4x Time Dilation, VLS HARPOON & CRASH DIVE
+    fireEvent.click(screen.getByText('ALIGN BOW'));
+    fireEvent.click(screen.getByText('FLANK'));
+    fireEvent.click(screen.getByText('4x'));
+    fireEvent.click(screen.getByText(/VLS HARPOON/i));
+    fireEvent.click(screen.getByText('CRASH DIVE'));
 
     // Switch to Periscope view and toggle FLIR
     fireEvent.click(screen.getByText('PERISCOPE'));
