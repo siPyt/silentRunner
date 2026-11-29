@@ -6,7 +6,7 @@ export type TheaterDomain = 'naval' | 'space';
 
 export type SubmarineClassId = 'virginia' | 'seawolf' | 'astute';
 
-export type GameMode = 'open_world' | 'ww3_mission' | 'sandbox';
+export type GameMode = 'open_world' | 'classified_orders' | 'ww3_mission' | 'sandbox';
 
 export type CameraViewMode = 'orbit' | 'periscope' | 'sonar' | 'weapon';
 
@@ -103,6 +103,7 @@ export interface PlayerSubmarineState {
   silentRunning: boolean;
   cloaked: boolean;
   cloakEnergyPct: number;
+  cloakCooldownSec: number;
   cavitating: boolean;
   periscopeRaised: boolean;
   radiatedNoiseDb: number;
@@ -320,6 +321,28 @@ export interface WW3MissionDefinition {
   readonly surviveMinutes?: number;
 }
 
+export type TacticalOrderKind = 'hunt_cargo' | 'hunt_warship' | 'nuke_city_close';
+
+export interface ActiveTacticalOrder {
+  id: string;
+  sequenceNumber: number;
+  kind: TacticalOrderKind;
+  precedence: 'FLASH // IMMEDIATE' | 'EMERGENCY ACTION MESSAGE';
+  issuer: string;
+  authCode: string;
+  title: string;
+  directiveText: string;
+  targetVesselId?: string;
+  targetLandId?: string;
+  targetName: string;
+  maxLaunchRangeMeters?: number;
+  currentRangeMeters: number;
+  bearingDeg: number;
+  inLaunchBasket: boolean;
+  rewardCredits: number;
+  completed: boolean;
+}
+
 export interface SandboxSettings {
   infiniteAmmo: boolean;
   invulnerable: boolean;
@@ -348,6 +371,8 @@ export interface WorldSnapshot {
   selectedLandTargetId: string | null;
   followedProjectileId: string | null;
   objectives: MissionObjective[];
+  activeOrder: ActiveTacticalOrder | null;
+  ordersCompleted: number;
   missionStatus: 'active' | 'victory' | 'failed';
   sessionTonnageSunk: number;
   sessionShipsSunk: number;

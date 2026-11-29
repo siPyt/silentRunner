@@ -1,5 +1,13 @@
 # Project Version History — Silent Running
 
+## `2026.11.29-00006` — 2026-11-29
+- **Summary**: Overhauled 3D graphics to heavy-metallic PBR photorealism (anisotropic brushed gunmetal-titanium armor, heat-blued iridescent Epstein nozzles, gold-Kapton cryo-trench, GPU-baked HDR orbital reflection probe, opaque-first N8AO crevice occlusion, 135k-tri 3D Gerstner ocean, raymarched volumetric cloud sky, Earth day/night terminator, shadowed Saturn rings, Airy-disk stars, and live 3D Command Center showroom) AND implemented permanent Stealth Cloak (auto-decloaks on weapons fire; re-cloaking in time breaks incoming missile/torpedo locks) + realistic Classified VLF EAM / Tightbeam Orders (named contraband cargo interdiction & 2.65 km close-approach nuclear city/colony strikes) across Naval & Space modes.
+- **Deliverables**:
+  - `src/game/renderer/GrittyPbrTextureVault.ts`, `SpaceModels.ts`, `SpaceEnvironment.ts`, `OceanEnvironment.ts`, `NavalModels.ts`, `SubmarineSceneController.ts`, `src/components/HeroShowroom3D.tsx`.
+  - `src/game/physics.ts`, `src/game/ai.ts`, `src/game/weapons.ts`, `src/game/GameWorldEngine.ts`, `src/components/CombatArenaPage.tsx`, `src/components/CommandCenterPage.tsx`, `src/components/ModernCrashDiveControls.tsx`.
+  - `unity/Assets/Scripts/Rendering/PbrMaterialVault.cs`, `NavalAndSpaceRigFactory.cs`, `unity/Assets/Scripts/Simulation/SilentRunningSimEngine.cs`, `unity/Assets/Scripts/UI/SilentRunningMasterController.cs`.
+  - Verified with `22/22` Vitest tests, `npm run cap:sync`, `0` C# compiler warnings/errors (`UnityVerify.csproj`), and C# runtime simulation test (`UnitySimRuntimeTest.csproj`).
+
 ## `2026.11.28-00005` — 2026-11-28
 - **Summary**: Added conformal hexagonal Fresnel Phase-Cloak shaders (GLSL + HDRP HLSL), reactive cold-gas RCS vernier jets, recessed SSN ballast limber slots & dorsal walkway markings, underwater bow spotlight, GPU FLIR thermal post-processing, storm sheet-lightning, burning warship deck fires, rotating 2K HDRP Earth clouds, and radial UV-mapped Saturn rings; double-checked via Roslyn C# compile, C# runtime combat simulation execution, `20/20` Vitest tests, and `npm run cap:sync`.
 - **Deliverables**:

@@ -277,25 +277,28 @@ namespace SilentRunning.Rendering
                     bool edgeBevel = !seam && (cx < 0.082f || cx > 0.955f || cy < 0.105f || cy > 0.935f);
                     float panelRand = Hash21(colIdx * 3 + 7, row * 5 + 11);
 
-                    float microScratch = Fbm(u * 110f, v * 48f, 3);
-                    float sootStreak = Fbm(u * 15f + 2.2f, v * 38f, 4);
+                    float microScratch = Fbm(u * 28f, v * 520f, 3);
+                    float gougeNoise = Fbm(u * 185f + v * 55f, v * 240f - u * 40f, 2);
+                    float sootStreak = Fbm(u * 13f + 2.2f, v * 32f, 4);
 
-                    // Dark gunmetal / slate-obsidian armor plates with alternating thermal-tile tone
-                    Color darkSlate = panelRand > 0.72f
-                        ? new Color(0.15f, 0.17f, 0.20f, 1f)
-                        : panelRand < 0.22f
-                            ? new Color(0.075f, 0.085f, 0.105f, 1f)
-                            : new Color(0.105f, 0.125f, 0.150f, 1f);
+                    // Physically accurate high-F0 rolled gunmetal & brushed titanium alloy plates!
+                    Color alloyPlate = panelRand > 0.84f
+                        ? new Color(0.62f, 0.65f, 0.70f, 1f) // Raw replacement brushed titanium
+                        : panelRand < 0.24f
+                            ? new Color(0.27f, 0.30f, 0.34f, 1f) // Carburized dark tungsten armor
+                            : new Color(0.41f, 0.44f, 0.49f, 1f); // Cold-rolled gunmetal steel
 
-                    darkSlate *= 0.92f + (microScratch - 0.5f) * 0.18f;
+                    alloyPlate *= 0.90f + (microScratch - 0.5f) * 0.24f;
 
-                    // Bare titanium edge-chipping & micrometeorite scoring along panel bevels!
-                    float edgeWear = edgeBevel ? Mathf.Clamp01((microScratch - 0.45f) * 2.8f) : 0f;
-                    Color c = Color.Lerp(darkSlate, new Color(0.50f, 0.53f, 0.57f, 1f), edgeWear);
+                    // Bare silver-chrome shrapnel scratches & edge-chipping along stealth bevels!
+                    float gouge = gougeNoise > 0.74f ? Mathf.Clamp01((gougeNoise - 0.74f) * 4.5f) : 0f;
+                    float edgeWear = Mathf.Clamp01((edgeBevel ? Mathf.Clamp01((microScratch - 0.42f) * 3.0f) : 0f) + gouge);
+                    Color c = Color.Lerp(alloyPlate, new Color(0.84f, 0.87f, 0.92f, 1f), edgeWear);
 
-                    // Longitudinal RCS carbon soot & plasma re-entry scorch streaks
-                    float soot = Mathf.Clamp01((sootStreak - 0.55f) * 2.3f);
-                    c = Color.Lerp(c, new Color(0.030f, 0.030f, 0.035f, 1f), soot * 0.75f);
+                    // Bimodal carbon RCS soot & plasma scorch streaks (dielectric matte black ONLY in soot plumes!)
+                    float sootMask = Mathf.Clamp01((sootStreak - 0.62f) * 3.0f);
+                    float soot = sootMask * sootMask * 0.85f;
+                    c = Color.Lerp(c, new Color(0.032f, 0.032f, 0.038f, 1f), soot);
 
                     // Diagonal ochre/amber hazard chevron stencil on maintenance panels
                     if (panelRand > 0.93f && cy > 0.36f && cy < 0.58f && cx > 0.18f && cx < 0.82f)
@@ -321,9 +324,9 @@ namespace SilentRunning.Rendering
 
                     height[idx] = microPit ? 0.08f : ((pitRim || rivetRow) ? 0.84f : (seam ? 0.14f : 0.66f + (panelRand - 0.5f) * 0.12f + (microScratch - 0.5f) * 0.11f));
 
-                    float metallic = Mathf.Clamp01(((rivetRow || pitRim) ? 0.97f : Mathf.Lerp(0.78f, 0.97f, edgeWear)) * (1f - soot * 0.68f));
-                    float ao = microPit ? 0.18f : (seam ? 0.28f : Mathf.Lerp(0.96f, 0.66f, soot));
-                    float smooth = Mathf.Clamp01((microPit ? 0.15f : Mathf.Lerp(0.34f, 0.80f, edgeWear + microScratch * 0.24f)) * (1f - soot * 0.72f));
+                    float metallic = seam ? 0.20f : Mathf.Clamp01(((rivetRow || pitRim) ? 0.99f : Mathf.Lerp(0.92f, 0.99f, edgeWear)) * (1f - soot * 0.90f));
+                    float ao = microPit ? 0.18f : (seam ? 0.24f : Mathf.Lerp(0.98f, 0.68f, soot));
+                    float smooth = Mathf.Clamp01((microPit ? 0.12f : Mathf.Lerp(0.66f, 0.89f, edgeWear + (microScratch - 0.5f) * 0.25f)) * (1f - soot * 0.82f));
                     maskPx[idx] = new Color(metallic, ao, 0.5f, smooth);
                 }
             }

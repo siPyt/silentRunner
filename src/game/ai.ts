@@ -71,21 +71,27 @@ export function stepWorldVesselsAi(params: {
       thermoclineDepthMeters,
     );
 
-    // Check if enemy vessel detects the player submarine / stealth cruiser
+    // Check if enemy vessel detects the player submarine / stealth cruiser:
+    // While Phase-Cloaked (or submerged Silent Running), NO ONE can detect or target you!
+    // The moment you fire weapons, you de-cloak and enemies can lock & return fire!
+    const playerStealthed =
+      player.cloaked ||
+      (!isSpaceDomain && player.silentRunning && !player.cavitating && player.depthMeters >= 10);
+
     const playerVisualExposed = isSpaceDomain
-      ? !player.cloaked && distToPlayer < 1500
+      ? !player.cloaked && distToPlayer < 4600
       : player.depthMeters < 10 || (player.periscopeRaised && distToPlayer < 1600);
     const acousticDetectionRange =
       (player.radiatedNoiseDb - 76) * 58 * (crossLayer ? 0.45 : 1.0);
     const sensesPlayer =
-      aiAggression === 'hostile' ||
-      (aiAggression === 'realistic' &&
-        (playerVisualExposed || distToPlayer < acousticDetectionRange));
+      !playerStealthed &&
+      (aiAggression === 'hostile' ||
+        (aiAggression === 'realistic' &&
+          (playerVisualExposed || distToPlayer < acousticDetectionRange)));
 
     if (aiAggression !== 'passive') {
       if (v.category === 'civilian') {
-        // Civilian ships flee away if player torpedoes/explosions or surfaced sub spotted nearby
-        if (playerVisualExposed && distToPlayer < 1800) {
+        if (!playerStealthed && playerVisualExposed && distToPlayer < 1800) {
           v.aiState = 'evade';
           v.targetHeadingDeg = normalizeHeading(
             computeBearingDeg(player.position, v.position) + 25,
@@ -94,7 +100,12 @@ export function stepWorldVesselsAi(params: {
         }
       } else {
         // Warships, Carriers & Enemy Submarines
-        if (sensesPlayer && distToPlayer < 5800) {
+        if (playerStealthed) {
+          if (v.aiState === 'attack') {
+            v.aiState = 'investigate';
+            v.aiTimerSec = 8;
+          }
+        } else if (sensesPlayer && distToPlayer < 5800) {
           v.aiState = v.category === 'carrier' || !bp.armedWithTorpedoes ? 'evade' : 'attack';
         } else if (v.aiState === 'attack' && distToPlayer > 7200) {
           v.aiState = 'patrol';
@@ -145,12 +156,12 @@ export function stepWorldVesselsAi(params: {
         });
       }
 
-      // Launch ASW Torpedo if within range & solution
+      // Launch ASW Torpedo / Orbital Counter-Fire Missile if within range & solution
       if (
         bp.armedWithTorpedoes &&
         v.fireCooldownSec <= 0 &&
-        distToPlayer <= 3600 &&
-        distToPlayer >= 350 &&
+        distToPlayer <= 4800 &&
+        distToPlayer >= (isSpaceDomain ? 140 : 280) &&
         sensesPlayer
       ) {
         v.fireCooldownSec = 24 + Math.random() * 10;

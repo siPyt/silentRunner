@@ -82,14 +82,14 @@ export class SubmarineSceneController {
   private loadedPlayerSubClass: SubmarineClassId | null = null;
   private vesselRigs = new Map<string, VesselRig>();
   private projectileMeshes = new Map<string, THREE.Group>();
-  private decoyMeshes = new Map<string, THREE.Mesh>();
+  private decoyMeshes = new Map<string, THREE.Object3D>();
   private processedEventIds = new Set<string>();
 
-  // Default bow-forward elevated chase camera so ocean waves, sky & horizon ships are all in frame!
+  // Cinematic 44-deg close-up chase camera framing hull metal, waves, sky & horizon contacts!
   private viewMode: CameraViewMode = 'orbit';
-  private orbitYawRad = 0;
-  private orbitPitchRad = 0.42;
-  private orbitDistance = 68;
+  private orbitYawRad = 0.16;
+  private orbitPitchRad = 0.23;
+  private orbitDistance = 42;
   private periscopeBearingDeg = 0;
   private periscopeElevationDeg = 0;
   private periscopeZoom: 1 | 4 | 12 = 1;
@@ -119,15 +119,16 @@ export class SubmarineSceneController {
     this.onPickVessel = onPickVessel;
     this.onPickLandTarget = onPickLandTarget;
     if (domain === 'space') {
-      this.orbitPitchRad = 0.26;
-      this.orbitDistance = 62;
+      this.orbitYawRad = 0.26;
+      this.orbitPitchRad = 0.19;
+      this.orbitDistance = 36;
     }
 
     const initW = Math.max(1, container.clientWidth || window.innerWidth || 800);
     const initH = Math.max(1, container.clientHeight || window.innerHeight || 600);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(52, initW / initH, 0.5, 18000);
+    this.camera = new THREE.PerspectiveCamera(44, initW / initH, 0.5, 18000);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: false,
@@ -140,7 +141,7 @@ export class SubmarineSceneController {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.NoToneMapping;
-    this.renderer.toneMappingExposure = domain === 'space' ? 1.16 : 1.04;
+    this.renderer.toneMappingExposure = domain === 'space' ? 1.18 : 1.06;
     container.appendChild(this.renderer.domElement);
 
     this.composer = new EffectComposer(this.renderer, {
@@ -151,30 +152,30 @@ export class SubmarineSceneController {
     this.n8aoPass = new N8AOPostPass(this.scene, this.camera, initW, initH);
     this.n8aoPass.setQualityMode('Medium');
     this.n8aoPass.configuration.halfRes = true;
-    this.n8aoPass.configuration.aoRadius = 4.8;
+    this.n8aoPass.configuration.aoRadius = domain === 'space' ? 2.8 : 4.2;
     this.n8aoPass.configuration.distanceFalloff = 1.0;
-    this.n8aoPass.configuration.intensity = domain === 'space' ? 2.2 : 2.5;
+    this.n8aoPass.configuration.intensity = domain === 'space' ? 2.8 : 2.6;
     this.composer.addPass(this.n8aoPass);
 
     const bloomEffect = new BloomEffect({
-      intensity: domain === 'space' ? 0.92 : 0.48,
-      luminanceThreshold: 0.86,
+      intensity: domain === 'space' ? 0.88 : 0.48,
+      luminanceThreshold: 0.88,
       luminanceSmoothing: 0.22,
       mipmapBlur: true,
     });
     this.colorGradeEffect = new HueSaturationEffect({
       hue: 0.0,
-      saturation: domain === 'space' ? -0.14 : -0.22,
+      saturation: domain === 'space' ? -0.04 : -0.16,
     });
     this.contrastEffect = new BrightnessContrastEffect({
-      brightness: -0.02,
-      contrast: 0.14,
+      brightness: -0.01,
+      contrast: 0.16,
     });
     this.filmGrainEffect = new NoiseEffect({
       blendFunction: BlendFunction.OVERLAY,
       premultiply: true,
     });
-    this.filmGrainEffect.blendMode.opacity.value = 0.085;
+    this.filmGrainEffect.blendMode.opacity.value = 0.055;
 
     const smaaEffect = new SMAAEffect({ preset: SMAAPreset.HIGH });
     const vignetteEffect = new VignetteEffect({ darkness: 0.36, offset: 0.34 });
@@ -211,7 +212,7 @@ export class SubmarineSceneController {
   setViewMode(mode: CameraViewMode): void {
     this.viewMode = mode;
     if (mode !== 'periscope') {
-      this.camera.fov = 52;
+      this.camera.fov = 44;
       this.camera.updateProjectionMatrix();
       this.setSensorMode('optical');
     } else {
@@ -227,22 +228,22 @@ export class SubmarineSceneController {
       this.contrastEffect.brightness = 0.06;
       this.filmGrainEffect.blendMode.opacity.value = 0.19;
     } else {
-      this.colorGradeEffect.saturation = this.activeDomain === 'space' ? -0.14 : -0.22;
-      this.contrastEffect.contrast = 0.14;
-      this.contrastEffect.brightness = -0.02;
-      this.filmGrainEffect.blendMode.opacity.value = 0.085;
+      this.colorGradeEffect.saturation = this.activeDomain === 'space' ? -0.04 : -0.16;
+      this.contrastEffect.contrast = 0.16;
+      this.contrastEffect.brightness = -0.01;
+      this.filmGrainEffect.blendMode.opacity.value = 0.055;
     }
   }
 
   resetOrbitBehindSub(): void {
     this.orbitYawRad = 0;
-    this.orbitPitchRad = this.activeDomain === 'space' ? 0.26 : 0.42;
-    this.orbitDistance = this.activeDomain === 'space' ? 62 : 68;
+    this.orbitPitchRad = this.activeDomain === 'space' ? 0.19 : 0.23;
+    this.orbitDistance = this.activeDomain === 'space' ? 36 : 42;
   }
 
   isOrbitOffset(): boolean {
-    const basePitch = this.activeDomain === 'space' ? 0.26 : 0.42;
-    return Math.abs(this.orbitYawRad) > 0.12 || Math.abs(this.orbitPitchRad - basePitch) > 0.24;
+    const basePitch = this.activeDomain === 'space' ? 0.19 : 0.23;
+    return Math.abs(this.orbitYawRad) > 0.32 || Math.abs(this.orbitPitchRad - basePitch) > 0.24;
   }
 
   setPeriscopeZoom(zoom: 1 | 4 | 12): void {
@@ -333,7 +334,7 @@ export class SubmarineSceneController {
         const dist = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
         if (this.lastPinchDist > 0) {
           const delta = this.lastPinchDist - dist;
-          this.orbitDistance = THREE.MathUtils.clamp(this.orbitDistance + delta * 0.32, 24, 320);
+          this.orbitDistance = THREE.MathUtils.clamp(this.orbitDistance + delta * 0.32, 15, 320);
         }
         this.lastPinchDist = dist;
       }
@@ -384,7 +385,7 @@ export class SubmarineSceneController {
         if (this.viewMode !== 'periscope') {
           this.orbitDistance = THREE.MathUtils.clamp(
             this.orbitDistance + e.deltaY * 0.065,
-            24,
+            15,
             320,
           );
         }
@@ -449,12 +450,21 @@ export class SubmarineSceneController {
     this.playerRig.root.rotation.z = THREE.MathUtils.degToRad(p.rollDeg);
 
     if (isSpace && 'cloakShell' in this.playerRig) {
-      // Animate Conformal Hexagonal Fresnel Phase-Cloak Field, RCS Vernier Jets & Fusion Plumes!
+      // Animate Conformal Hexagonal Fresnel Phase-Cloak Field, RCS Vernier Jets & Mach-Diamond Fusion Plumes!
       const sRig = this.playerRig;
       const targetOpacity = p.cloaked ? 0.18 : 1.0;
+      const seenMats = new Set<THREE.Material>();
       for (const hm of sRig.hullMeshes) {
-        const mat = hm.material as THREE.Material & { opacity: number };
-        mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOpacity, Math.min(1, dt * 6));
+        const mat = hm.material as THREE.Material & { opacity: number; transparent: boolean };
+        if (seenMats.has(mat)) continue;
+        seenMats.add(mat);
+        const nextOp = THREE.MathUtils.lerp(mat.opacity, targetOpacity, Math.min(1, dt * 6));
+        const wantTransparent = nextOp < 0.992;
+        if (mat.transparent !== wantTransparent) {
+          mat.transparent = wantTransparent;
+          mat.needsUpdate = true;
+        }
+        mat.opacity = wantTransparent ? nextOp : 1.0;
       }
       sRig.cloakMaterial.uniforms.uTime!.value = snapshot.elapsedSec;
       const curCloak = sRig.cloakMaterial.uniforms.uOpacity!.value as number;
@@ -479,13 +489,19 @@ export class SubmarineSceneController {
       setRcs(sRig.rcsPlumes.stbdFore, Math.max(yawLeft, pitchPulse));
       setRcs(sRig.rcsPlumes.portAft, Math.max(yawLeft, pitchPulse));
 
-      const thrustScale = Math.max(0.15, Math.abs(p.speedKnots) / 28);
+      const thrustScale = Math.max(0.18, Math.abs(p.speedKnots) / 28);
+      const plumeHex = p.cloaked ? 0x6366f1 : p.cavitating ? 0xf97316 : 0x38bdf8;
       for (const glow of sRig.thrusterGlows) {
         glow.scale.set(1, p.cloaked ? thrustScale * 0.32 : thrustScale * 1.25, 1);
-        (glow.material as THREE.MeshBasicMaterial).color.setHex(
-          p.cloaked ? 0x6366f1 : p.cavitating ? 0xf97316 : 0x38bdf8,
-        );
+        const gMat = glow.material;
+        if ('uniforms' in gMat) {
+          const sm = gMat as THREE.ShaderMaterial;
+          sm.uniforms.uTime!.value = snapshot.elapsedSec;
+          (sm.uniforms.uOuterColor!.value as THREE.Color).setHex(plumeHex);
+        }
       }
+      sRig.engineLight.color.setHex(plumeHex);
+      sRig.engineLight.intensity = p.cloaked ? 0.85 : 2.4 + thrustScale * 4.2;
     } else {
       this.playerRig.propeller.rotation.z += dt * p.speedKnots * 0.95;
       const targetMastY = p.periscopeRaised ? 5.2 : 1.5;
@@ -633,21 +649,34 @@ export class SubmarineSceneController {
       }
     }
 
-    // 4. Sync Decoys
+    // 4. Sync Acoustic / EM Countermeasure Decoy Canisters
     const activeDecoyIds = new Set<string>();
     for (const d of snapshot.decoys) {
       activeDecoyIds.add(d.id);
-      let mesh = this.decoyMeshes.get(d.id);
-      if (!mesh) {
-        mesh = new THREE.Mesh(
-          new THREE.OctahedronGeometry(1.2, 1),
-          new THREE.MeshBasicMaterial({ color: 0x00e5ff, wireframe: true }),
+      let decoyObj = this.decoyMeshes.get(d.id);
+      if (!decoyObj) {
+        const group = new THREE.Group();
+        const canister = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.24, 0.24, 2.2, 14),
+          new THREE.MeshPhysicalMaterial({
+            color: 0xcbd5e1,
+            metalness: 0.94,
+            roughness: 0.22,
+          }),
         );
-        this.decoyMeshes.set(d.id, mesh);
-        this.scene.add(mesh);
+        canister.rotateX(Math.PI / 2);
+        const beacon = new THREE.Mesh(
+          new THREE.SphereGeometry(0.32, 12, 12),
+          new THREE.MeshBasicMaterial({ color: isSpace ? 0xf59e0b : 0x38bdf8 }),
+        );
+        beacon.position.z = 1.15;
+        group.add(canister, beacon);
+        decoyObj = group;
+        this.decoyMeshes.set(d.id, decoyObj);
+        this.scene.add(decoyObj);
       }
-      mesh.position.set(d.position.x, -d.depthMeters, d.position.z);
-      mesh.rotation.y += dt * 4.2;
+      decoyObj.position.set(d.position.x, -d.depthMeters, d.position.z);
+      decoyObj.rotation.y += dt * 3.4;
     }
 
     for (const [id, mesh] of this.decoyMeshes.entries()) {

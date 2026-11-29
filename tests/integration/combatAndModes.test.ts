@@ -340,4 +340,139 @@ describe('Weapons, Open World DEFCON Escalation, Sandbox & WW3 Campaign (Integra
     }
     expect(earthTarget.destroyed).toBe(true);
   });
+
+  it('maintains indefinite cloak until firing weapons, triggers return fire on decloak, and evades incoming missiles when re-cloaking in time', () => {
+    const engine = new GameWorldEngine({
+      domain: 'space',
+      mode: 'open_world',
+      theaterId: 'sol_saturn_titan',
+      subClassId: 'seawolf',
+      upgrades: {
+        hullCoatingLevel: 1,
+        propulsorLevel: 1,
+        sonarArrayLevel: 1,
+        weaponsBayLevel: 1,
+      },
+    });
+    const snap = engine.getSnapshot();
+    snap.vessels = [];
+    engine.spawnSandboxVessel('guided_destroyer', 1);
+    const destroyer = snap.vessels[0]!;
+    destroyer.position = { x: 0, y: -35, z: -1200 };
+    destroyer.fireCooldownSec = 0;
+
+    // 1. Cruise cloaked for 120 simulated seconds — cloak NEVER wears off & enemy CANNOT detect/attack!
+    expect(snap.player.cloaked).toBe(true);
+    for (let i = 0; i < 1200; i++) {
+      engine.step(0.1);
+    }
+    expect(snap.player.cloaked).toBe(true);
+    expect(snap.player.cloakEnergyPct).toBe(100);
+    expect(snap.projectiles.some((pr) => pr.ownerId !== 'player')).toBe(false);
+
+    // 2. Firing a weapon automatically drops cloak & exposes hull -> enemy destroyer locks on & fires back!
+    destroyer.position = {
+      x: snap.player.position.x,
+      y: -35,
+      z: snap.player.position.z - 1200,
+    };
+    destroyer.hull = 9999; // keep alive to return fire
+    engine.selectTarget(destroyer.id);
+    const shot = engine.fireTorpedo();
+    expect(shot).not.toBeNull();
+    expect(snap.player.cloaked).toBe(false);
+    expect(snap.player.cloakCooldownSec).toBeCloseTo(3.2, 1);
+
+    // Cannot re-cloak before 3.2s transient clears
+    expect(engine.toggleCloak()).toBe(false);
+
+    // Step 2.0s so destroyer launches return-fire missile at exposed player
+    for (let i = 0; i < 20; i++) {
+      engine.step(0.1);
+    }
+    const enemyMissile = snap.projectiles.find((pr) => pr.ownerId !== 'player');
+    expect(enemyMissile).toBeDefined();
+    expect(enemyMissile?.targetId).toBe('player');
+
+    // Step past 3.2s transient & re-engage Cloak IN TIME before missile arrives!
+    for (let i = 0; i < 15; i++) {
+      engine.step(0.1);
+    }
+    expect(engine.toggleCloak()).toBe(true);
+    expect(snap.player.cloaked).toBe(true);
+
+    // Step remaining flight — missile loses guidance lock and CANNOT hit the cloaked ship!
+    for (let i = 0; i < 300; i++) {
+      engine.step(0.1);
+      if (!snap.projectiles.some((pr) => pr.ownerId !== 'player')) break;
+    }
+    expect(snap.player.hullIntegrity).toBe(snap.player.maxHullIntegrity);
+  });
+
+  it('issues realistic Classified EAM Orders to hunt named cargo ships and infiltrate within 2.65 km to nuke cities/colonies', () => {
+    const navalEngine = new GameWorldEngine({
+      domain: 'naval',
+      mode: 'classified_orders',
+      theaterId: 'giuk_gap',
+      subClassId: 'virginia',
+      upgrades: {
+        hullCoatingLevel: 1,
+        propulsorLevel: 1,
+        sonarArrayLevel: 1,
+        weaponsBayLevel: 1,
+      },
+    });
+    const nSnap = navalEngine.getSnapshot();
+    expect(nSnap.player.cloaked).toBe(true);
+    expect(nSnap.activeOrder?.kind).toBe('hunt_cargo');
+
+    // 1. Complete Cargo Interdiction Order
+    const cargoTarget = nSnap.vessels.find((v) => v.id === nSnap.activeOrder?.targetVesselId)!;
+    expect(cargoTarget).toBeDefined();
+    cargoTarget.position = { x: 0, y: 0, z: -260 };
+    cargoTarget.hull = 50;
+    navalEngine.selectTarget(cargoTarget.id);
+    navalEngine.fireTorpedo();
+    for (let i = 0; i < 90; i++) {
+      navalEngine.step(0.1);
+      if (nSnap.ordersCompleted >= 1) break;
+    }
+    expect(nSnap.ordersCompleted).toBe(1);
+
+    // 2. Request Close-Approach City Nuclear EAM Order & verify 2.65 km Launch Basket interlock!
+    const nukeOrder = navalEngine.requestNewOrder('nuke_city_close');
+    expect(nukeOrder.kind).toBe('nuke_city_close');
+    const targetCity = nSnap.landTargets.find((lt) => lt.id === nukeOrder.targetLandId)!;
+
+    // Place sub 3.5 km away (outside 2.65 km basket) -> interlock blocks launch!
+    nSnap.player.position = {
+      x: targetCity.position.x,
+      y: -25,
+      z: targetCity.position.z + 3500,
+    };
+    nSnap.player.depthMeters = 25;
+    navalEngine.step(0.1);
+    expect(nSnap.activeOrder?.inLaunchBasket).toBe(false);
+    const blocked = navalEngine.fireNuclearMissile(targetCity.id);
+    expect(blocked.projectile).toBeNull();
+    expect(blocked.reason).toMatch(/LAUNCH BASKET INTERLOCK/i);
+
+    // Sneak within 2.1 km of city -> Launch Basket authorizes Trident II D5 nuclear strike!
+    nSnap.player.position = {
+      x: targetCity.position.x,
+      y: -25,
+      z: targetCity.position.z + 2100,
+    };
+    navalEngine.step(0.1);
+    expect(nSnap.activeOrder?.inLaunchBasket).toBe(true);
+    const authorized = navalEngine.fireNuclearMissile(targetCity.id);
+    expect(authorized.projectile).not.toBeNull();
+
+    for (let i = 0; i < 120; i++) {
+      navalEngine.step(0.1);
+      if (targetCity.destroyed) break;
+    }
+    expect(targetCity.destroyed).toBe(true);
+    expect(nSnap.ordersCompleted).toBe(2);
+  });
 });

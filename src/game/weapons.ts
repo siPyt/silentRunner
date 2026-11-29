@@ -520,13 +520,33 @@ export function stepProjectiles(params: {
           }
         }
       } else if (proj.targetId === 'player') {
-        const distToPlayer = horizontalDistanceMeters(proj.position, player.position);
-        const bearingToPlayer = computeBearingDeg(proj.position, player.position);
-        const coneAngle = Math.abs(shortestAngleDeltaDeg(proj.headingDeg, bearingToPlayer));
-        const lockRange = player.cloaked ? 720 : player.silentRunning ? 980 : 1750;
-        if (distToPlayer < lockRange && coneAngle < 70) {
-          desiredHeading = bearingToPlayer;
-          desiredDepth = player.depthMeters;
+        const playerCloaked = player.cloaked || (!isSpaceDomain && player.silentRunning);
+        if (playerCloaked) {
+          // Player re-engaged Cloak in time! Enemy missile/torpedo loses guidance lock & veers harmlessly away!
+          proj.targetId = null;
+          proj.seekerActive = false;
+          proj.commandedHeadingDeg = normalizeHeading(proj.headingDeg + 28);
+          desiredHeading = proj.commandedHeadingDeg;
+          desiredDepth = Math.max(4, proj.depthMeters - 22);
+          events.push({
+            id: `ev-cloak-evade-${elapsedSec}-${proj.id}`,
+            timestamp: elapsedSec,
+            type: 'radio_message',
+            position: { ...proj.position },
+            message: isSpaceDomain
+              ? '⚡ PHASE-CLOAK EVASION! Incoming hostile missile lost sensor lock and veered wide!'
+              : '⚡ STEALTH CLOAK EVASION! Incoming hostile torpedo lost acoustic lock and veered off!',
+            severity: 'success',
+          });
+        } else {
+          const distToPlayer = horizontalDistanceMeters(proj.position, player.position);
+          const bearingToPlayer = computeBearingDeg(proj.position, player.position);
+          const coneAngle = Math.abs(shortestAngleDeltaDeg(proj.headingDeg, bearingToPlayer));
+          const lockRange = player.silentRunning ? 1100 : 3800;
+          if (distToPlayer < lockRange && coneAngle < 95) {
+            desiredHeading = bearingToPlayer;
+            desiredDepth = player.depthMeters;
+          }
         }
       }
 
@@ -719,7 +739,8 @@ export function stepProjectiles(params: {
         }
       }
     } else {
-      // Enemy torpedo vs Player submarine / stealth cruiser
+      // Enemy torpedo/missile vs Player: if player cloaked in time, hostile weapons CANNOT hit!
+      if (player.cloaked || (!isSpaceDomain && player.silentRunning)) continue;
       const pCenter: Vec3 = { x: player.position.x, y: -player.depthMeters, z: player.position.z };
       const closest = closestPointOnSegment(prevPos, proj.position, pCenter);
       const horizDist = Math.hypot(closest.x - pCenter.x, closest.z - pCenter.z);

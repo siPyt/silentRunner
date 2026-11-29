@@ -143,15 +143,9 @@ export function stepPlayerSubmarinePhysics(
   sub.position.x += Math.sin(headingRad) * forwardMps * dt;
   sub.position.z -= Math.cos(headingRad) * forwardMps * dt;
 
-  // 5. Phase-Cloak Capacitor, Cavitation & Radiated Signature (dB)
-  if (sub.cloaked) {
-    sub.cloakEnergyPct = Math.max(0, sub.cloakEnergyPct - 1.45 * dt);
-    if (sub.cloakEnergyPct <= 0) {
-      sub.cloaked = false;
-    }
-  } else {
-    sub.cloakEnergyPct = Math.min(100, (sub.cloakEnergyPct ?? 100) + 6.5 * dt);
-  }
+  // 5. Indefinite Phase-Cloak / Stealth Emitter (never wears off unless firing weapons!) & Cooldown
+  sub.cloakEnergyPct = 100;
+  sub.cloakCooldownSec = Math.max(0, (sub.cloakCooldownSec ?? 0) - dt);
 
   const cavThreshold = getCavitationThresholdKnots(sub.depthMeters, stats.cavitationBonusKnots);
   sub.cavitating = Math.abs(sub.speedKnots) > cavThreshold;

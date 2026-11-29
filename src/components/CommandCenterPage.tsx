@@ -1,5 +1,6 @@
 import { IonBadge, IonContent, IonPage } from '@ionic/react';
 import React, { useEffect, useState } from 'react';
+import { HeroShowroom3D } from '@/components/HeroShowroom3D';
 import type { EngineStartConfig } from '@/game/GameWorldEngine';
 import {
   SOLAR_SYSTEM_SECTORS,
@@ -278,6 +279,13 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                   🪐 SOLAR SYSTEM STEALTH SUB (PHASE-CLOAK)
                 </button>
               </div>
+
+              <HeroShowroom3D
+                domain={domain}
+                subClassId={profile.selectedSubClass}
+                vesselName={domain === 'space' ? spaceSubMeta.name : activeSubBp.name}
+                sectorId={selectedTheaterId}
+              />
             </div>
 
             {/* Mode Navigation Bar */}
@@ -428,16 +436,26 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                               </span>
                             ))}
                           </div>
-                          <div style={{ marginTop: 6 }}>
+                          <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                             <button
                               type="button"
                               className="sr-tactical-btn fire"
-                              style={{ padding: '11px 20px', fontSize: 13 }}
+                              style={{ padding: '11px 18px', fontSize: 12.5 }}
+                              onClick={() =>
+                                launchMode('classified_orders', { theaterId: activeSec.id })
+                              }
+                            >
+                              📡 DEPLOY WITH CLASSIFIED ORDERS →
+                            </button>
+                            <button
+                              type="button"
+                              className="sr-tactical-btn active"
+                              style={{ padding: '11px 16px', fontSize: 12.5 }}
                               onClick={() =>
                                 launchMode('open_world', { theaterId: activeSec.id })
                               }
                             >
-                              WARP & DEPLOY CLOAKED PATROL →
+                              WARP &amp; DEPLOY CLOAKED PATROL →
                             </button>
                           </div>
                         </div>
@@ -500,17 +518,30 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                               ? `${sec.planetVisual?.moons.length ?? 1} MOON COLONIES`
                               : `FLOOR ${sec.waterDepthMeters}m • LAYER ${sec.thermoclineDepthMeters}m`}
                           </span>
-                          <button
-                            type="button"
-                            className="sr-tactical-btn active"
-                            style={{ padding: '8px 14px' }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              launchMode('open_world', { theaterId: sec.id });
-                            }}
-                          >
-                            DEPLOY PATROL
-                          </button>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="sr-tactical-btn fire"
+                              style={{ padding: '8px 12px', fontSize: 11 }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                launchMode('classified_orders', { theaterId: sec.id });
+                              }}
+                            >
+                              📡 ORDERS PATROL
+                            </button>
+                            <button
+                              type="button"
+                              className="sr-tactical-btn active"
+                              style={{ padding: '8px 11px', fontSize: 11 }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                launchMode('open_world', { theaterId: sec.id });
+                              }}
+                            >
+                              DEPLOY PATROL
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );

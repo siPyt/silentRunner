@@ -31,6 +31,7 @@ namespace SilentRunning.Simulation
         public bool SilentRunning;
         public bool Cloaked;
         public float CloakEnergyPct = 100f;
+        public float CloakCooldownSec;
         public bool Cavitating;
         public bool PeriscopeRaised = true;
         public int RadiatedNoiseDb = 92;
@@ -416,15 +417,9 @@ namespace SilentRunning.Simulation
             Player.Position.x += Mathf.Sin(rad) * fwdMps * dt;
             Player.Position.z += Mathf.Cos(rad) * fwdMps * dt;
 
-            if (Player.Cloaked)
-            {
-                Player.CloakEnergyPct = Mathf.Max(0f, Player.CloakEnergyPct - 1.4f * dt);
-                if (Player.CloakEnergyPct <= 0f) Player.Cloaked = false;
-            }
-            else
-            {
-                Player.CloakEnergyPct = Mathf.Min(100f, Player.CloakEnergyPct + 6.5f * dt);
-            }
+            // Indefinite Phase-Cloak / Acoustic Stealth Emitter (never wears off unless firing weapons!)
+            Player.CloakEnergyPct = 100f;
+            Player.CloakCooldownSec = Mathf.Max(0f, Player.CloakCooldownSec - dt);
 
             float cavThresh = 11.5f + Player.DepthMeters * 0.07f;
             Player.Cavitating = Mathf.Abs(Player.SpeedKnots) > cavThresh;
@@ -490,13 +485,16 @@ namespace SilentRunning.Simulation
                 v.PingCooldown = Mathf.Max(0f, v.PingCooldown - dt);
 
                 float dist = HorizontalDist(v.Position, Player.Position);
+                bool playerStealthed = Player.Cloaked || (Domain == TheaterDomain.Naval && Player.SilentRunning && !Player.Cavitating && Player.DepthMeters >= 10f);
                 bool visualSpotted = Domain == TheaterDomain.Space
-                    ? (!Player.Cloaked && dist < 1450f)
+                    ? (!Player.Cloaked && dist < 4400f)
                     : (Player.DepthMeters < 9f && dist < 1650f);
                 float detectRange = (Player.RadiatedNoiseDb - 76f) * 56f;
-                bool sensesPlayer = visualSpotted || dist < detectRange;
+                bool sensesPlayer = !playerStealthed && (visualSpotted || dist < detectRange);
 
-                if (spec.Category != VesselCategory.Civilian && sensesPlayer && dist < 5200f)
+                if (playerStealthed && v.AiMode == "attack")
+                    v.AiMode = "patrol";
+                else if (spec.Category != VesselCategory.Civilian && sensesPlayer && dist < 5200f)
                     v.AiMode = spec.ArmedWithTorpedoes ? "attack" : "evade";
 
                 if (v.AiMode == "patrol")
@@ -627,8 +625,12 @@ namespace SilentRunning.Simulation
                     }
                     else
                     {
-                        float lockRng = Player.Cloaked ? 680f : (Player.SilentRunning ? 960f : 1800f);
-                        if (HorizontalDist(p.Position, Player.Position) < lockRng)
+                        if (Player.Cloaked || (Domain == TheaterDomain.Naval && Player.SilentRunning))
+                        {
+                            p.TargetId = null;
+                            desiredHdg = NormalizeDeg(p.HeadingDeg + 26f);
+                        }
+                        else if (p.TargetId == "player" && HorizontalDist(p.Position, Player.Position) < 3600f)
                         {
                             desiredHdg = BearingDeg(p.Position, Player.Position);
                             desiredDep = Player.DepthMeters;
@@ -735,6 +737,7 @@ namespace SilentRunning.Simulation
                 }
                 else
                 {
+                    if (Player.Cloaked || (Domain == TheaterDomain.Naval && Player.SilentRunning)) continue;
                     Vector3 closest = ClosestPointOnSegment(prev, p.Position, Player.Position);
                     if (HorizontalDist(closest, Player.Position) <= 20f && Mathf.Abs(closest.y - Player.Position.y) <= 16f)
                     {
@@ -805,6 +808,37 @@ namespace SilentRunning.Simulation
             }
         }
 
+        public bool ToggleStealthCloak()
+        {
+            bool cur = Domain == TheaterDomain.Space ? Player.Cloaked : Player.SilentRunning;
+            if (!cur && Player.CloakCooldownSec > 0f)
+            {
+                Emit("radio", Player.Position, 0.5f, $"Weapons transient settling — Cloak ready in {Player.CloakCooldownSec:F1}s!", true);
+                return false;
+            }
+            bool next = !cur;
+            Player.Cloaked = next;
+            if (Domain == TheaterDomain.Naval) Player.SilentRunning = next;
+            Emit("radio", Player.Position, 0.5f, next ? "STEALTH CLOAK ENGAGED — Undetectable until weapons fire!" : "CLOAK DISENGAGED — Signature exposed.", false);
+            return next;
+        }
+
+        private void BreakStealthOnWeaponLaunch()
+        {
+            Player.Cloaked = false;
+            Player.SilentRunning = false;
+            Player.CloakCooldownSec = 3.2f;
+            foreach (var v in Vessels)
+            {
+                if (v.Destroyed || v.Category == VesselCategory.Civilian) continue;
+                if (HorizontalDist(v.Position, Player.Position) < 5400f)
+                {
+                    v.AiMode = "attack";
+                    v.FireCooldown = Mathf.Min(v.FireCooldown, 1.4f);
+                }
+            }
+        }
+
         public ActiveProjectileRuntime FireTorpedo()
         {
             var tube = Player.Tubes.FirstOrDefault(t => t.Ready);
@@ -839,7 +873,8 @@ namespace SilentRunning.Simulation
             };
             Projectiles.Add(proj);
             FollowedProjectileId = proj.Id;
-            Emit("torpedo_launch", proj.Position, 1f, Domain == TheaterDomain.Space ? "Quantum Phase-Torpedo launched!" : "Tube fired — Mk-48 ADCAP running!", false);
+            BreakStealthOnWeaponLaunch();
+            Emit("torpedo_launch", proj.Position, 1f, Domain == TheaterDomain.Space ? "Quantum Phase-Torpedo launched! (Hull uncloaked)" : "Tube fired — Mk-48 ADCAP running! (Stealth dropped)", false);
             return proj;
         }
 
@@ -887,7 +922,8 @@ namespace SilentRunning.Simulation
             };
             Projectiles.Add(proj);
             FollowedProjectileId = proj.Id;
-            Emit("missile_launch", proj.Position, 1f, Domain == TheaterDomain.Space ? "VLS Orbital Strike Missile launched!" : "VLS capsule launched!", false);
+            BreakStealthOnWeaponLaunch();
+            Emit("missile_launch", proj.Position, 1f, Domain == TheaterDomain.Space ? "VLS Orbital Strike Missile launched! (Hull uncloaked)" : "VLS capsule launched! (Stealth dropped)", false);
             return proj;
         }
 
@@ -951,7 +987,8 @@ namespace SilentRunning.Simulation
             };
             Projectiles.Add(proj);
             FollowedProjectileId = proj.Id;
-            Emit("nuclear_launch", startPos, 2.5f, $"STRATEGIC NUCLEAR LAUNCH -> {label.ToUpperInvariant()}!", true);
+            BreakStealthOnWeaponLaunch();
+            Emit("nuclear_launch", startPos, 2.5f, $"STRATEGIC NUCLEAR LAUNCH -> {label.ToUpperInvariant()}! (Hull uncloaked)", true);
             return proj;
         }
 

@@ -408,6 +408,7 @@ interface ModernTelegraphProps {
   silentRunning: boolean;
   cloaked?: boolean;
   cloakEnergyPct?: number;
+  cloakCooldownSec?: number;
   cavitating: boolean;
   onSelectThrottle: (t: ThrottleSetting) => void;
   onToggleSilent: () => void;
@@ -429,7 +430,7 @@ export const ModernTelegraphThrottle: React.FC<ModernTelegraphProps> = ({
   speedKnots,
   silentRunning,
   cloaked = false,
-  cloakEnergyPct = 100,
+  cloakCooldownSec = 0,
   cavitating,
   onSelectThrottle,
   onToggleSilent,
@@ -472,37 +473,26 @@ export const ModernTelegraphThrottle: React.FC<ModernTelegraphProps> = ({
         );
       })}
 
-      {isSpace && onToggleCloak ? (
-        <button
-          type="button"
-          className={`sr-tactical-btn ${cloaked ? 'active' : ''}`}
-          style={{
-            width: 68,
-            padding: '4px 4px',
-            fontSize: 9,
-            marginTop: 2,
-            borderColor: cloaked ? '#00e5ff' : undefined,
-          }}
-          onClick={onToggleCloak}
-        >
-          {cloaked ? `CLOAK ${Math.round(cloakEnergyPct)}%` : `CLOAK (${Math.round(cloakEnergyPct)}%)`}
-        </button>
-      ) : (
-        <button
-          type="button"
-          className={`sr-tactical-btn ${silentRunning ? 'active' : ''}`}
-          style={{
-            width: 68,
-            padding: '4px 4px',
-            fontSize: 9,
-            marginTop: 2,
-            borderColor: silentRunning ? '#22d3ee' : undefined,
-          }}
-          onClick={onToggleSilent}
-        >
-          {silentRunning ? 'QUIET ON' : 'SILENT'}
-        </button>
-      )}
+      <button
+        type="button"
+        className={`sr-tactical-btn ${cloaked || silentRunning ? 'active' : cloakCooldownSec > 0 ? 'danger' : ''}`}
+        disabled={!cloaked && !silentRunning && cloakCooldownSec > 0}
+        style={{
+          width: 68,
+          padding: '4px 4px',
+          fontSize: 9,
+          marginTop: 2,
+          borderColor:
+            cloaked || silentRunning ? '#00e5ff' : cloakCooldownSec > 0 ? '#f59e0b' : undefined,
+        }}
+        onClick={onToggleCloak ?? onToggleSilent}
+      >
+        {cloaked || silentRunning
+          ? 'CLOAK ON'
+          : cloakCooldownSec > 0
+            ? `WAIT ${cloakCooldownSec.toFixed(1)}s`
+            : 'CLOAK [K]'}
+      </button>
     </div>
   );
 };

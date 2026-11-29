@@ -410,7 +410,6 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
       (pr) => pr.ownerId === 'player' && pr.weaponType === 'mk48_torpedo' && pr.wireIntact,
     ) ?? [];
   const isSpace = snapshot?.domain === 'space';
-  const belowLayer = snapshot && p ? p.depthMeters > snapshot.thermoclineDepthMeters : false;
   const activeNuclearProj =
     snapshot?.projectiles.find((pr) => pr.weaponType === 'trident_nuke' && !pr.exploded) ?? null;
   const selectedLandObj =
@@ -509,10 +508,11 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                 flexWrap: 'wrap',
               }}
             >
-              {/* Left: Locked Target TDC Fire-Control Solution Card */}
+            {/* Left: Locked Target TDC Card + Classified VLF/Tightbeam EAM Orders Terminal */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 385 }}>
               <div
                 className="sr-hud-panel sr-pointer-auto"
-                style={{ padding: '8px 12px', minWidth: 265, maxWidth: 375 }}
+                style={{ padding: '8px 12px', minWidth: 265, maxWidth: 385 }}
               >
                 {selectedTarget ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -589,6 +589,122 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                 )}
               </div>
 
+              {/* Realistic Classified VLF EAM / Quantum Tightbeam Orders Dispatch Card */}
+              {snapshot.activeOrder && !snapshot.activeOrder.completed && (
+                <div
+                  className="sr-hud-panel sr-pointer-auto"
+                  style={{
+                    padding: '8px 11px',
+                    borderLeft: `3px solid ${
+                      snapshot.activeOrder.kind === 'nuke_city_close' ? '#f97316' : '#facc15'
+                    }`,
+                    background: 'rgba(6, 14, 28, 0.90)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 5,
+                  }}
+                >
+                  <div
+                    className="sr-mono"
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      fontSize: 9.5,
+                      color: '#fbbf24',
+                      letterSpacing: '0.05em',
+                    }}
+                  >
+                    <span>📡 {snapshot.activeOrder.precedence}</span>
+                    <span>AUTH: {snapshot.activeOrder.authCode}</span>
+                  </div>
+                  <div className="sr-mono" style={{ fontSize: 9, color: '#94a3b8' }}>
+                    FROM: {snapshot.activeOrder.issuer} • +{snapshot.activeOrder.rewardCredits} CR
+                  </div>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#fef08a' }}>
+                    {snapshot.activeOrder.title}
+                  </div>
+                  <div
+                    className="sr-mono"
+                    style={{ fontSize: 9.8, color: '#cbd5e1', lineHeight: 1.38 }}
+                  >
+                    {snapshot.activeOrder.directiveText}
+                  </div>
+
+                  {/* Live Bearing, Range & Close-In Nuclear Launch Basket Telemetry */}
+                  <div
+                    className="sr-mono"
+                    style={{
+                      fontSize: 10,
+                      padding: '4px 7px',
+                      borderRadius: 5,
+                      background:
+                        snapshot.activeOrder.kind === 'nuke_city_close'
+                          ? snapshot.activeOrder.inLaunchBasket
+                            ? 'rgba(22, 163, 74, 0.28)'
+                            : 'rgba(180, 83, 9, 0.26)'
+                          : 'rgba(14, 165, 233, 0.16)',
+                      color:
+                        snapshot.activeOrder.kind === 'nuke_city_close'
+                          ? snapshot.activeOrder.inLaunchBasket
+                            ? '#86efac'
+                            : '#fde68a'
+                          : '#7dd3fc',
+                      fontWeight: 700,
+                    }}
+                  >
+                    BRG {String(snapshot.activeOrder.bearingDeg).padStart(3, '0')}° • RNG{' '}
+                    {(snapshot.activeOrder.currentRangeMeters / 1000).toFixed(2)} KM
+                    {snapshot.activeOrder.kind === 'nuke_city_close' &&
+                      (snapshot.activeOrder.inLaunchBasket
+                        ? ' • ✔ IN LAUNCH BASKET!'
+                        : ` • CLOSE TO ≤${((snapshot.activeOrder.maxLaunchRangeMeters ?? 2650) / 1000).toFixed(1)} KM`)}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="sr-tactical-btn active"
+                      style={{ padding: '3px 7px', fontSize: 9.5 }}
+                      onClick={() =>
+                        engineRef.current?.setTargetHeading(snapshot.activeOrder!.bearingDeg)
+                      }
+                    >
+                      STEER TO ORDER
+                    </button>
+                    {snapshot.activeOrder.kind === 'nuke_city_close' &&
+                      snapshot.activeOrder.inLaunchBasket && (
+                        <button
+                          type="button"
+                          className="sr-tactical-btn fire"
+                          style={{ padding: '3px 8px', fontSize: 9.5 }}
+                          onClick={() =>
+                            handleLaunchNuke(snapshot.activeOrder!.targetLandId)
+                          }
+                        >
+                          ☢ EXECUTE EAM NUKE
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      className="sr-tactical-btn"
+                      style={{ padding: '3px 6px', fontSize: 9 }}
+                      onClick={() => engineRef.current?.requestNewOrder('hunt_cargo')}
+                    >
+                      📦 CARGO
+                    </button>
+                    <button
+                      type="button"
+                      className="sr-tactical-btn"
+                      style={{ padding: '3px 6px', fontSize: 9 }}
+                      onClick={() => engineRef.current?.requestNewOrder('nuke_city_close')}
+                    >
+                      ☢ CITY EAM
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
               {/* Center: Hull Status, DEFCON/Mission Banner, Time Compression & Extract */}
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
                 <div
@@ -604,15 +720,37 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   <span className="sr-mono" style={{ fontSize: 11, fontWeight: 700, color: '#4ade80' }}>
                     HULL {Math.round((p.hullIntegrity / p.maxHullIntegrity) * 100)}%
                   </span>
-                  <span className="sr-mono" style={{ fontSize: 10, color: p.cloaked || belowLayer ? '#38bdf8' : '#cbd5e1' }}>
-                    {isSpace
-                      ? p.cloaked
-                        ? `👻 CLOAKED (${Math.round(p.cloakEnergyPct)}%)`
-                        : `UNCLOAKED (${p.radiatedNoiseDb}dB)`
-                      : belowLayer
-                        ? '🛡 BELOW LAYER'
-                        : `NOISE ${p.radiatedNoiseDb}dB`}
+                  <span
+                    className="sr-mono"
+                    style={{
+                      fontSize: 10,
+                      color:
+                        p.cloaked || p.silentRunning
+                          ? '#38bdf8'
+                          : p.cloakCooldownSec > 0
+                            ? '#fbbf24'
+                            : '#fca5a5',
+                    }}
+                  >
+                    {p.cloaked || p.silentRunning
+                      ? isSpace
+                        ? '👻 PHASE-CLOAKED (UNDETECTABLE)'
+                        : '👻 STEALTH CLOAK (UNDETECTABLE)'
+                      : p.cloakCooldownSec > 0
+                        ? `⚠ EXPOSED • CLOAK IN ${p.cloakCooldownSec.toFixed(1)}s`
+                        : `EXPOSED (${p.radiatedNoiseDb}dB)`}
                   </span>
+
+                  {(!snapshot.activeOrder || snapshot.activeOrder.completed) && (
+                    <button
+                      type="button"
+                      className="sr-tactical-btn fire"
+                      style={{ padding: '3px 8px', fontSize: 10 }}
+                      onClick={() => engineRef.current?.requestNewOrder()}
+                    >
+                      📡 RECEIVE ORDERS
+                    </button>
+                  )}
 
                   {/* Crash Dive Time Dilation: 1x / 2x / 4x */}
                   <div style={{ display: 'flex', gap: 3 }}>
@@ -661,11 +799,11 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
 
                 {/* Mission / DEFCON Score Pill */}
                 <div className="sr-hud-panel sr-mono" style={{ padding: '4px 10px', fontSize: 10.5 }}>
-                  {snapshot.mode === 'open_world' && (
+                  {(snapshot.mode === 'open_world' || snapshot.mode === 'classified_orders') && (
                     <span style={{ color: snapshot.defcon <= 2 ? '#f87171' : '#7dd3fc' }}>
-                      DEFCON {snapshot.defcon} • SUNK: {snapshot.sessionShipsSunk} (
-                      {(snapshot.sessionTonnageSunk / 1000).toFixed(0)}k T) • +
-                      {snapshot.sessionCreditsEarned} CR
+                      DEFCON {snapshot.defcon} • ORDERS: {snapshot.ordersCompleted ?? 0} • SUNK:{' '}
+                      {snapshot.sessionShipsSunk} ({(snapshot.sessionTonnageSunk / 1000).toFixed(0)}k
+                      T) • +{snapshot.sessionCreditsEarned} CR
                     </span>
                   )}
                   {snapshot.mode === 'ww3_mission' && snapshot.objectives[0] && (
@@ -708,9 +846,34 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                       color: '#fee2e2',
                       fontSize: 11.5,
                       fontWeight: 700,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
                     }}
                   >
-                    ⚠ {incomingTorpedoes.length} INCOMING TORPEDO! LAUNCH DECOY & CRASH DIVE!
+                    <span>
+                      ⚠ {incomingTorpedoes.length} INCOMING {isSpace ? 'MISSILE' : 'TORPEDO'}!{' '}
+                      {p.cloakCooldownSec > 0
+                        ? `CLOAK READY IN ${p.cloakCooldownSec.toFixed(1)}s!`
+                        : 'CLOAK NOW TO BREAK LOCK!'}
+                    </span>
+                    {!p.cloaked && !p.silentRunning && (
+                      <button
+                        type="button"
+                        className="sr-tactical-btn active sr-pointer-auto"
+                        disabled={p.cloakCooldownSec > 0}
+                        style={{ padding: '4px 10px', fontSize: 10.5 }}
+                        onClick={() =>
+                          isSpace
+                            ? engineRef.current?.toggleCloak()
+                            : engineRef.current?.toggleSilentRunning()
+                        }
+                      >
+                        {p.cloakCooldownSec > 0
+                          ? `WAIT ${p.cloakCooldownSec.toFixed(1)}s`
+                          : '⚡ ENGAGE CLOAK'}
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -769,6 +932,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   silentRunning={p.silentRunning}
                   cloaked={p.cloaked}
                   cloakEnergyPct={p.cloakEnergyPct}
+                  cloakCooldownSec={p.cloakCooldownSec}
                   cavitating={p.cavitating}
                   onSelectThrottle={(th) => engineRef.current?.setThrottle(th)}
                   onToggleSilent={() => engineRef.current?.toggleSilentRunning()}

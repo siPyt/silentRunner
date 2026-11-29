@@ -35,8 +35,8 @@ namespace SilentRunning.UI
 
         private CameraStation _station = CameraStation.BridgeOrbit;
         private float _orbitYaw = 18f;
-        private float _orbitPitch = 16f;
-        private float _orbitDist = 66f;
+        private float _orbitPitch = 12f;
+        private float _orbitDist = 38f;
         private float _periscopeBrg;
         private float _periscopeElev;
         private int _periscopeZoom = 1;
@@ -79,7 +79,7 @@ namespace SilentRunning.UI
             }
             _cam.nearClipPlane = 0.6f;
             _cam.farClipPlane = 18000f;
-            _cam.fieldOfView = 52f;
+            _cam.fieldOfView = 44f;
 
             _sim = new SilentRunningSimEngine();
 
@@ -208,8 +208,7 @@ namespace SilentRunning.UI
             }
             if (Input.GetKeyDown(KeyCode.Z) || Input.GetKeyDown(KeyCode.K))
             {
-                if (_sim.Domain == TheaterDomain.Space) p.Cloaked = !p.Cloaked;
-                else p.SilentRunning = !p.SilentRunning;
+                _sim.ToggleStealthCloak();
             }
 
             if (Input.GetKeyDown(KeyCode.Space)) _sim.FireTorpedo();
@@ -246,7 +245,7 @@ namespace SilentRunning.UI
             float scroll = Input.mouseScrollDelta.y;
             if (Mathf.Abs(scroll) > 0.01f && _station == CameraStation.BridgeOrbit)
             {
-                _orbitDist = Mathf.Clamp(_orbitDist - scroll * 5.5f, 24f, 320f);
+                _orbitDist = Mathf.Clamp(_orbitDist - scroll * 5.5f, 15f, 320f);
             }
         }
 

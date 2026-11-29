@@ -218,9 +218,9 @@ namespace SilentRunning.Rendering
 
             var stealthArmor = PbrMaterialVault.GetSpaceGunmetalArmor();
             var darkCarbon = PbrMaterialVault.GetSubmarineAnechoicHull();
-            var titaniumTrim = PbrMaterialVault.GetSolidMetal("space_titanium_trim", new Color(0.32f, 0.35f, 0.39f), 0.90f, 0.62f);
-            var radiatorHot = PbrMaterialVault.GetSolidMetal("graphene_radiator", new Color(0.08f, 0.08f, 0.09f), 0.35f, 0.25f, new Color(1.6f, 0.28f, 0.05f));
-            var lidarSlitMat = PbrMaterialVault.GetEmissiveUnlit("cic_lidar_visor", new Color(2.4f, 1.35f, 0.35f)); // Gritty MCRN tactical amber visor!
+            var titaniumTrim = PbrMaterialVault.GetSolidMetal("space_titanium_trim", new Color(0.66f, 0.70f, 0.76f), 0.96f, 0.78f);
+            var radiatorHot = PbrMaterialVault.GetSolidMetal("graphene_radiator", new Color(0.12f, 0.12f, 0.14f), 0.72f, 0.45f, new Color(1.6f, 0.28f, 0.05f));
+            var lidarSlitMat = PbrMaterialVault.GetSolidMetal("gold_stealth_canopy", new Color(1.0f, 0.75f, 0.28f), 0.97f, 0.94f);
             var epsteinCoreMat = PbrMaterialVault.GetEmissiveUnlit("epstein_torch_core", new Color(2.2f, 4.8f, 9.5f));
             var cloakRibMat = PbrMaterialVault.GetEmissiveUnlit("phase_cloak_rib", new Color(0.25f, 1.6f, 3.2f));
 
@@ -699,15 +699,29 @@ namespace SilentRunning.Rendering
 
             Vector2[] profile =
             {
-                new Vector2(0f, 1.0f),     // Dorsal spine ridge
-                new Vector2(0.62f, 0.68f), // Upper starboard stealth facet
-                new Vector2(1.0f, 0.06f),  // Razor starboard chine edge
-                new Vector2(0.58f, -0.78f),// Ventral starboard armor slope
-                new Vector2(0f, -0.92f),   // Ventral keel
-                new Vector2(-0.58f, -0.78f),
-                new Vector2(-1.0f, 0.06f), // Razor port chine edge
-                new Vector2(-0.62f, 0.68f),
-                new Vector2(0f, 1.0f)
+                new Vector2(0f, 0.72f),      // Recessed dorsal spinal trench centerline
+                new Vector2(0.155f, 0.73f),  // Trench floor corner
+                new Vector2(0.175f, 0.985f), // Trench inner wall top
+                new Vector2(0.20f, 1.0f),    // Dorsal spine inner micro-bevel
+                new Vector2(0.26f, 1.0f),    // Dorsal spine crown
+                new Vector2(0.64f, 0.68f),   // Upper starboard stealth armor plate
+                new Vector2(0.965f, 0.11f),  // Upper chine bevel
+                new Vector2(1.0f, 0.03f),    // Razor starboard chine apex
+                new Vector2(0.965f, -0.04f), // Lower chine bevel
+                new Vector2(0.58f, -0.76f),  // Ventral starboard armor slope
+                new Vector2(0.16f, -0.95f),  // Ventral keel bevel
+                new Vector2(0f, -0.97f),     // Ventral keel
+                new Vector2(-0.16f, -0.95f),
+                new Vector2(-0.58f, -0.76f),
+                new Vector2(-0.965f, -0.04f),
+                new Vector2(-1.0f, 0.03f),
+                new Vector2(-0.965f, 0.11f),
+                new Vector2(-0.64f, 0.68f),
+                new Vector2(-0.26f, 1.0f),
+                new Vector2(-0.20f, 1.0f),
+                new Vector2(-0.175f, 0.985f),
+                new Vector2(-0.155f, 0.73f),
+                new Vector2(0f, 0.72f)
             };
             int segs = profile.Length - 1;
 
@@ -749,21 +763,10 @@ namespace SilentRunning.Rendering
             }
 
             BuildLoftTriangles(stations, segs, tris);
-            // Convert to flat/faceted per-triangle vertices along lateral seams so stealth chines catch razor-sharp sunlight!
-            var flatVerts = new Vector3[tris.Count];
-            var flatUvs = new Vector2[tris.Count];
-            var flatTris = new int[tris.Count];
-            for (int i = 0; i < tris.Count; i++)
-            {
-                int idx = tris[i];
-                flatVerts[i] = rawVerts[idx];
-                flatUvs[i] = rawUvs[idx];
-                flatTris[i] = i;
-            }
-
-            mesh.vertices = flatVerts;
-            mesh.uv = flatUvs;
-            mesh.triangles = flatTris;
+            // Smooth indexed longitudinal normals + tight double-vertex micro-bevels for sleek aerospace metallic specular ribbons!
+            mesh.SetVertices(rawVerts);
+            mesh.SetUVs(0, rawUvs);
+            mesh.SetTriangles(tris, 0);
             mesh.RecalculateNormals();
             mesh.RecalculateTangents();
             mesh.RecalculateBounds();

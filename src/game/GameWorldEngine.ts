@@ -30,6 +30,7 @@ import {
 } from '@/game/weapons';
 import type {
   ActiveProjectile,
+  ActiveTacticalOrder,
   CombatEvent,
   DefconLevel,
   GameMode,
@@ -44,6 +45,81 @@ import type {
   WorldSnapshot,
   WorldVessel,
 } from '@/types/game';
+
+const AUTH_PHONETICS = [
+  'FOXTROT',
+  'DELTA',
+  'ZULU',
+  'SIERRA',
+  'YANKEE',
+  'VICTOR',
+  'KILO',
+  'OMEGA',
+] as const;
+
+const HVT_NAVAL_CARGO_MANIFESTS: Array<{
+  bp: VesselBlueprintId;
+  name: string;
+  hull: string;
+  cargo: string;
+}> = [
+  {
+    bp: 'container_ship',
+    name: 'MV Severnaya Dvina',
+    hull: 'CNT-409',
+    cargo: 'weapons-grade gas centrifuges & solid-fuel boosters',
+  },
+  {
+    bp: 'supertanker',
+    name: 'MT Volgograd Meridian',
+    hull: 'VLCC-882',
+    cargo: 'classified Northern Fleet replenishment bunker crude',
+  },
+  {
+    bp: 'lng_carrier',
+    name: 'MV Kronstadt Cryo',
+    hull: 'LNG-317',
+    cargo: 'pressurized tritium & liquid deuterium warhead stock',
+  },
+  {
+    bp: 'troop_transport',
+    name: 'RFS Nikopol',
+    hull: 'LPD-514',
+    cargo: 'mechanized naval spetsnaz brigade & mobile SAM battery',
+  },
+];
+
+const HVT_SPACE_CARGO_MANIFESTS: Array<{
+  bp: VesselBlueprintId;
+  name: string;
+  hull: string;
+  cargo: string;
+}> = [
+  {
+    bp: 'container_ship',
+    name: 'CSV Kronos Heavy Haul',
+    hull: 'ORB-914',
+    cargo: 'refined Jovian Helium-3 & orbital railgun capacitor banks',
+  },
+  {
+    bp: 'supertanker',
+    name: 'CSV Ganymede Sovereign',
+    hull: 'CRYO-507',
+    cargo: 'magnetic-bottle antimatter propellant cores',
+  },
+  {
+    bp: 'lng_carrier',
+    name: 'CSV Enceladus Meridian',
+    hull: 'CRYO-628',
+    cargo: 'weapons-grade lithium-deuteride fusion warhead stages',
+  },
+  {
+    bp: 'troop_transport',
+    name: 'MCRV Valiant Drop-Carrier',
+    hull: 'LPD-771',
+    cargo: 'orbital drop-marine shock battalion & point-defense grid',
+  },
+];
 
 let vesselSeq = 100;
 
@@ -101,6 +177,7 @@ export class GameWorldEngine {
   private state: WorldSnapshot;
   private readonly subStats: EffectiveSubStats;
   private openWorldSpawnTimerSec = 14;
+  private nextOrderTimerSec = 0;
 
   constructor(config: EngineStartConfig) {
     const domain: TheaterDomain = config.domain ?? 'naval';
@@ -141,9 +218,10 @@ export class GameWorldEngine {
       rollDeg: 0,
       hullIntegrity: blueprint.maxHullIntegrity,
       maxHullIntegrity: blueprint.maxHullIntegrity,
-      silentRunning: false,
-      cloaked: domain === 'space',
+      silentRunning: domain === 'naval' && config.mode === 'classified_orders',
+      cloaked: domain === 'space' || config.mode === 'classified_orders',
       cloakEnergyPct: 100,
+      cloakCooldownSec: 0,
       cavitating: false,
       periscopeRaised: domain === 'space' || startDepth <= 20,
       radiatedNoiseDb: this.subStats.baseNoiseDb,
@@ -197,6 +275,8 @@ export class GameWorldEngine {
       selectedLandTargetId: initialLandTargets[0]?.id ?? null,
       followedProjectileId: null,
       objectives: [],
+      activeOrder: null,
+      ordersCompleted: 0,
       missionStatus: 'active',
       sessionTonnageSunk: 0,
       sessionShipsSunk: 0,
@@ -212,8 +292,11 @@ export class GameWorldEngine {
 
     if (config.mode === 'ww3_mission' && mission) {
       this.populateMission(mission.id);
-    } else if (config.mode === 'open_world') {
+    } else if (config.mode === 'open_world' || config.mode === 'classified_orders') {
       this.populateInitialOpenWorld();
+      if (config.mode === 'classified_orders') {
+        this.issueNextClassifiedOrder();
+      }
     } else {
       this.populateStarterSandboxTargets();
     }
@@ -479,19 +562,26 @@ export class GameWorldEngine {
     );
     this.setTargetDepth(emergencyDepth);
     if (this.state.domain === 'space') {
-      if (this.state.player.cloakEnergyPct > 8) {
+      if (this.state.player.cloakCooldownSec <= 0) {
         this.state.player.cloaked = true;
       }
       this.pushEvent({
         type: 'radio_message',
-        message: `EMERGENCY PHASE CLOAK ENGAGED — Dropping into ${this.state.thermoclineDepthMeters}m radiation shadow!`,
+        message:
+          this.state.player.cloakCooldownSec > 0
+            ? `EVASIVE THRUSTERS! Cloak emitter recycling (${this.state.player.cloakCooldownSec.toFixed(1)}s)...`
+            : `EMERGENCY PHASE CLOAK ENGAGED — Dropping into ${this.state.thermoclineDepthMeters}m radiation shadow!`,
         severity: 'warning',
       });
       return;
     }
     this.state.player.periscopeRaised = false;
+    if (this.state.player.cloakCooldownSec <= 0) {
+      this.state.player.silentRunning = true;
+      this.state.player.cloaked = true;
+    }
     if (this.state.player.throttle === 'ALL_STOP' || this.state.player.throttle === 'BACK_FULL') {
-      this.state.player.throttle = 'AHEAD_FULL';
+      this.state.player.throttle = 'AHEAD_STD';
     }
     this.pushEvent({
       type: 'radio_message',
@@ -501,10 +591,10 @@ export class GameWorldEngine {
   }
 
   toggleCloak(): boolean {
-    if (!this.state.player.cloaked && this.state.player.cloakEnergyPct < 5) {
+    if (!this.state.player.cloaked && this.state.player.cloakCooldownSec > 0) {
       this.pushEvent({
         type: 'radio_message',
-        message: 'Phase-Cloak capacitor recharging — wait for ≥5% charge.',
+        message: `Weapons bay transient settling — Cloak ready in ${this.state.player.cloakCooldownSec.toFixed(1)}s!`,
         severity: 'warning',
       });
       return false;
@@ -513,23 +603,69 @@ export class GameWorldEngine {
     this.pushEvent({
       type: 'radio_message',
       message: this.state.player.cloaked
-        ? 'ACTIVE PHASE CLOAK ENGAGED: Hull refractive index masked (-26 dB sensor signature).'
-        : 'PHASE CLOAK DISENGAGED: Recharging metamaterial capacitors.',
+        ? this.state.domain === 'space'
+          ? 'ACTIVE PHASE CLOAK ENGAGED: Permanent hull masking active — undetectable until weapons fire.'
+          : 'ACOUSTIC STEALTH CLOAK ENGAGED: Ultra-quiet masking active — undetectable until weapons fire.'
+        : 'CLOAK DISENGAGED: Hull signature exposed to active sensors.',
       severity: 'info',
     });
     return this.state.player.cloaked;
   }
 
   toggleSilentRunning(): boolean {
+    if (!this.state.player.silentRunning && this.state.player.cloakCooldownSec > 0) {
+      this.pushEvent({
+        type: 'radio_message',
+        message: `Torpedo shutter transient settling — Stealth ready in ${this.state.player.cloakCooldownSec.toFixed(1)}s!`,
+        severity: 'warning',
+      });
+      return false;
+    }
     this.state.player.silentRunning = !this.state.player.silentRunning;
+    this.state.player.cloaked = this.state.player.silentRunning;
     this.pushEvent({
       type: 'radio_message',
       message: this.state.player.silentRunning
-        ? 'RIGGED FOR ULTRA-QUIET: Non-essential machinery secured, speed capped to 1/3.'
-        : 'SILENT RUNNING SECURED: Normal reactor propulsion restored.',
+        ? 'STEALTH SILENT RUNNING ENGAGED: Undetectable & incoming torpedo locks broken until weapons fire!'
+        : 'SILENT RUNNING SECURED: Normal reactor propulsion restored (signature exposed).',
       severity: 'info',
     });
     return this.state.player.silentRunning;
+  }
+
+  /**
+   * Firing ANY weapon automatically drops Cloak / Silent Stealth, exposes the hull to enemy sensors,
+   * triggers immediate hostile lock & counter-fire, and starts a 3.2s transient before re-cloaking!
+   */
+  private breakStealthOnWeaponsRelease(): void {
+    const p = this.state.player;
+    const wasStealthed = p.cloaked || p.silentRunning;
+    p.cloaked = false;
+    p.silentRunning = false;
+    p.cloakCooldownSec = 3.2;
+
+    let alertedHostiles = 0;
+    for (const v of this.state.vessels) {
+      if (v.destroyed || v.category === 'civilian') continue;
+      const dist = horizontalDistanceMeters(v.position, p.position);
+      if (dist <= 5600) {
+        v.aiState = 'attack';
+        v.targetHeadingDeg = computeBearingDeg(v.position, p.position);
+        v.fireCooldownSec = Math.min(v.fireCooldownSec, 1.35);
+        alertedHostiles++;
+      }
+    }
+
+    if (wasStealthed || alertedHostiles > 0) {
+      this.pushEvent({
+        type: 'radio_message',
+        message:
+          this.state.domain === 'space'
+            ? `⚠ WEAPONS RELEASE DE-CLOAKED HULL! ${alertedHostiles > 0 ? `${alertedHostiles} hostile(s) locking return fire — re-engage CLOAK in 3.2s to evade!` : 'Cloak emitter recycling (3.2s).'}`
+            : `⚠ LAUNCH TRANSIENT EXPOSED SUB! ${alertedHostiles > 0 ? `${alertedHostiles} escort(s) locking bearing — re-engage SILENT CLOAK in 3.2s to evade!` : 'Acoustic stealth recycling (3.2s).'}`,
+        severity: 'warning',
+      });
+    }
   }
 
   togglePeriscope(): { raised: boolean; warning?: string } {
@@ -632,6 +768,7 @@ export class GameWorldEngine {
 
     this.state.projectiles.push(proj);
     this.state.followedProjectileId = proj.id;
+    this.breakStealthOnWeaponsRelease();
     this.pushEvent({
       type: 'torpedo_launch',
       position: { ...proj.position },
@@ -659,6 +796,7 @@ export class GameWorldEngine {
     if (res.projectile) {
       this.state.projectiles.push(res.projectile);
       this.state.followedProjectileId = res.projectile.id;
+      this.breakStealthOnWeaponsRelease();
       this.pushEvent({
         type: 'missile_launch',
         position: { ...res.projectile.position },
@@ -709,6 +847,26 @@ export class GameWorldEngine {
         this.state.landTargets.find((lt) => !lt.destroyed) ??
         this.state.landTargets[0];
       if (land) {
+        // Enforce Close-Approach EAM Launch Basket when executing a Classified Nuclear Strike Order!
+        const order = this.state.activeOrder;
+        if (
+          order &&
+          !order.completed &&
+          order.kind === 'nuke_city_close' &&
+          order.targetLandId === land.id &&
+          order.maxLaunchRangeMeters
+        ) {
+          const distToCity = horizontalDistanceMeters(this.state.player.position, land.position);
+          if (distToCity > order.maxLaunchRangeMeters) {
+            const msg = `EAM LAUNCH BASKET INTERLOCK: Advance within ${(order.maxLaunchRangeMeters / 1000).toFixed(1)} km of ${land.name} (currently ${(distToCity / 1000).toFixed(2)} km) to penetrate ABM defenses!`;
+            this.pushEvent({
+              type: 'radio_message',
+              message: msg,
+              severity: 'warning',
+            });
+            return { projectile: null, reason: msg };
+          }
+        }
         targetPos = { ...land.position };
         targetLabel = land.name;
         resolvedId = land.id;
@@ -728,6 +886,7 @@ export class GameWorldEngine {
     if (res.projectile) {
       this.state.projectiles.push(res.projectile);
       this.state.followedProjectileId = res.projectile.id;
+      this.breakStealthOnWeaponsRelease();
       this.pushEvent({
         type: 'nuclear_launch',
         position: { ...res.projectile.position },
@@ -927,10 +1086,11 @@ export class GameWorldEngine {
     }
     this.state.decoys = this.state.decoys.filter((d) => d.remainingSec > 0);
 
-    // 5. Open-World Dynamic Traffic & Hunter-Killer Reinforcement Spawner
-    if (this.state.mode === 'open_world') {
+    // 5. Open-World Dynamic Traffic & Classified EAM Orders Director
+    if (this.state.mode === 'open_world' || this.state.mode === 'classified_orders') {
       this.stepOpenWorldDirector(dt);
     }
+    this.stepClassifiedOrders(dt);
 
     // 6. Check Player Defeat or WW3 Mission Victory
     if (this.state.player.hullIntegrity <= 0) {
@@ -1021,11 +1181,13 @@ export class GameWorldEngine {
     if (this.openWorldSpawnTimerSec > 0) return;
     this.openWorldSpawnTimerSec = 26;
 
-    // Despawn ships that steamed > 9.5 km away and keep open ocean lively
+    // Despawn ships that steamed > 9.5 km away (never despawn active EAM order targets!)
     this.state.vessels = this.state.vessels.filter(
       (v) =>
-        (!v.destroyed || v.sinkingProgress < 1) &&
-        horizontalDistanceMeters(v.position, this.state.player.position) < 9500,
+        v.id === this.state.activeOrder?.targetVesselId ||
+        v.isMissionTarget ||
+        ((!v.destroyed || v.sinkingProgress < 1) &&
+          horizontalDistanceMeters(v.position, this.state.player.position) < 9500),
     );
 
     const activeCount = this.state.vessels.filter((v) => !v.destroyed).length;
@@ -1047,6 +1209,259 @@ export class GameWorldEngine {
       const sz = this.state.player.position.z + Math.cos(angle) * dist;
       const crossHeading = normalizeHeading((angle * 180) / Math.PI + 115);
       this.spawnVesselAt(pick, sx, sz, crossHeading, this.state.defcon <= 2);
+    }
+  }
+
+  /**
+   * Issues a new authentic VLF Emergency Action Message (Naval) or Quantum Tightbeam Directive (Space):
+   * - 'hunt_cargo': Intercept & sink a specific named contraband cargo vessel guarded by an escort warship.
+   * - 'nuke_city_close': Infiltrate undetected inside a 2.6 km Launch Basket of a specific City / Moon Colony and nuke it.
+   * - 'hunt_warship': Hunt down & destroy a rogue SSBN / Dreadnought command vessel.
+   */
+  requestNewOrder(
+    preferredKind?: 'hunt_cargo' | 'nuke_city_close' | 'hunt_warship',
+  ): ActiveTacticalOrder {
+    return this.issueNextClassifiedOrder(preferredKind);
+  }
+
+  private issueNextClassifiedOrder(
+    preferredKind?: 'hunt_cargo' | 'nuke_city_close' | 'hunt_warship',
+  ): ActiveTacticalOrder {
+    this.nextOrderTimerSec = 0;
+    const isSpace = this.state.domain === 'space';
+    const seq = (this.state.ordersCompleted ?? 0) + 1;
+    const p1 = AUTH_PHONETICS[(seq * 3) % AUTH_PHONETICS.length]!;
+    const p2 = AUTH_PHONETICS[(seq * 5 + 2) % AUTH_PHONETICS.length]!;
+    const authCode = `${p1}-${(seq * 7) % 9 + 1}-${p2}-${(seq * 3 + 4) % 9 + 1}`;
+    const issuer = isSpace
+      ? 'UNSC SOLAR HIGH COMMAND // TIGHTBEAM LASER'
+      : 'COMSUBLANT // VLF ELF RELAY CUTLER';
+
+    const intactCities = this.state.landTargets.filter((lt) => !lt.destroyed);
+    let kind: 'hunt_cargo' | 'nuke_city_close' | 'hunt_warship' =
+      preferredKind ??
+      (seq % 3 === 2 && intactCities.length > 0
+        ? 'nuke_city_close'
+        : seq % 3 === 0
+          ? 'hunt_warship'
+          : 'hunt_cargo');
+
+    if (kind === 'nuke_city_close' && intactCities.length === 0) {
+      // Restore strategic target reconstruction if all cities were previously hit so nuke orders stay playable
+      for (const lt of this.state.landTargets) {
+        lt.destroyed = false;
+      }
+      if (this.state.landTargets.length === 0) {
+        kind = 'hunt_cargo';
+      }
+    }
+
+    if (kind === 'nuke_city_close') {
+      const candidates = this.state.landTargets.filter((lt) => !lt.destroyed);
+      const city = candidates[(seq - 1) % candidates.length] ?? this.state.landTargets[0]!;
+      const basketMeters = 2650;
+
+      // Ensure player has at least 1 nuclear warhead to execute the EAM!
+      if (this.state.player.nuclearReserve <= 0) {
+        this.state.player.nuclearReserve = 2;
+      }
+
+      // Position a coastal / orbital picket warship guarding the approach vector to the city!
+      const guardX = city.position.x * 0.68 + this.state.player.position.x * 0.32;
+      const guardZ = city.position.z * 0.68 + this.state.player.position.z * 0.32;
+      const guardHdg = computeBearingDeg({ x: guardX, y: 0, z: guardZ }, this.state.player.position);
+      this.spawnVesselAt('guided_destroyer', guardX, guardZ, guardHdg, false);
+
+      const rng = Math.round(horizontalDistanceMeters(this.state.player.position, city.position));
+      const brg = Math.round(computeBearingDeg(this.state.player.position, city.position));
+      this.state.selectedLandTargetId = city.id;
+
+      const order: ActiveTacticalOrder = {
+        id: `eam-${seq}-${Math.round(this.state.elapsedSec)}`,
+        sequenceNumber: seq,
+        kind: 'nuke_city_close',
+        precedence: 'EMERGENCY ACTION MESSAGE',
+        issuer,
+        authCode,
+        title: `STRATEGIC NUCLEAR STRIKE: ${city.name.toUpperCase()}`,
+        directiveText: isSpace
+          ? `INFILTRATE UNDETECTED WITHIN ${(basketMeters / 1000).toFixed(1)} KM OF ${city.name.toUpperCase()} TO BYPASS ORBITAL LASER GRID, RELEASE PLANET-CRACKER MIRV, AND RE-CLOAK BEFORE PICKET RETURN FIRE.`
+          : `PENETRATE COASTAL ASW SCREEN WITHIN ${(basketMeters / 1000).toFixed(1)} KM OF ${city.name.toUpperCase()}, ASCEND ABOVE 68M LAUNCH DEPTH, EXECUTE TRIDENT II D5 NUCLEAR STRIKE, AND RE-ENGAGE STEALTH.`,
+        targetLandId: city.id,
+        targetName: city.name,
+        maxLaunchRangeMeters: basketMeters,
+        currentRangeMeters: rng,
+        bearingDeg: brg,
+        inLaunchBasket: rng <= basketMeters,
+        rewardCredits: 3200,
+        completed: false,
+      };
+      this.state.activeOrder = order;
+      this.pushEvent({
+        type: 'radio_message',
+        message: `📡 EAM RECEIVED [${authCode}]: Close within ${(basketMeters / 1000).toFixed(1)} km of ${city.name} and execute thermonuclear strike!`,
+        severity: 'critical',
+      });
+      return order;
+    }
+
+    if (kind === 'hunt_warship') {
+      const angle = ((this.state.player.headingDeg + (seq % 2 === 0 ? 28 : -28)) * Math.PI) / 180;
+      const dist = 2350;
+      const tx = this.state.player.position.x + Math.sin(angle) * dist;
+      const tz = this.state.player.position.z - Math.cos(angle) * dist;
+      const crossHdg = normalizeHeading(this.state.player.headingDeg + 105);
+
+      const hvtBp: VesselBlueprintId = seq % 2 === 0 ? 'borei_ssbn' : 'kirov_battlecruiser';
+      const hvt = this.spawnVesselAt(hvtBp, tx, tz, crossHdg, false);
+      hvt.name = isSpace
+        ? hvtBp === 'borei_ssbn'
+          ? 'MCRN Phantom-IV Siege Cruiser'
+          : 'OBS Kronos Command Dreadnought'
+        : hvtBp === 'borei_ssbn'
+          ? 'K-554 Imperator Aleksandr III (SSBN)'
+          : 'CGN Admiral Nakhimov';
+      hvt.hullNumber = isSpace ? `DRD-${700 + seq}` : `SSBN-${810 + seq}`;
+      hvt.isMissionTarget = true;
+      hvt.detected = true;
+      hvt.classified = true;
+      hvt.sonarQuality = 92;
+
+      // Escort frigate screening the flagship
+      this.spawnVesselAt('asw_frigate', tx + 340, tz + 240, crossHdg, false);
+      this.state.selectedTargetId = hvt.id;
+
+      const brg = Math.round(computeBearingDeg(this.state.player.position, hvt.position));
+      const order: ActiveTacticalOrder = {
+        id: `eam-${seq}-${Math.round(this.state.elapsedSec)}`,
+        sequenceNumber: seq,
+        kind: 'hunt_warship',
+        precedence: 'FLASH // IMMEDIATE',
+        issuer,
+        authCode,
+        title: `HUNTER-KILLER INTERCEPT: ${hvt.name.toUpperCase()}`,
+        directiveText: isSpace
+          ? `STALK & DESTROY HOSTILE CAPITAL VESSEL '${hvt.name.toUpperCase()}' (${hvt.hullNumber}) ON BEARING ${String(brg).padStart(3, '0')}°. RE-ENGAGE PHASE-CLOAK AFTER LAUNCH TO EVADE ESCORT SALVOS.`
+          : `LOCATE & SINK '${hvt.name.toUpperCase()}' (${hvt.hullNumber}) ON BEARING ${String(brg).padStart(3, '0')}° BEFORE IT LAUNCHES STRATEGIC WARHEADS.`,
+        targetVesselId: hvt.id,
+        targetName: `${hvt.name} (${hvt.hullNumber})`,
+        currentRangeMeters: dist,
+        bearingDeg: brg,
+        inLaunchBasket: true,
+        rewardCredits: 2750,
+        completed: false,
+      };
+      this.state.activeOrder = order;
+      this.pushEvent({
+        type: 'radio_message',
+        message: `📡 FLASH ORDER [${authCode}]: Hunt down & destroy ${hvt.name} (${hvt.hullNumber}) — BRG ${String(brg).padStart(3, '0')}°!`,
+        severity: 'warning',
+      });
+      return order;
+    }
+
+    // Default ('hunt_cargo'): Realistic Contraband Cargo Ship Interdiction with Armed Escort!
+    const manifests = isSpace ? HVT_SPACE_CARGO_MANIFESTS : HVT_NAVAL_CARGO_MANIFESTS;
+    const manifest = manifests[(seq - 1) % manifests.length]!;
+    const angle = ((this.state.player.headingDeg + (seq % 2 === 1 ? -22 : 26)) * Math.PI) / 180;
+    const dist = 2150;
+    const cx = this.state.player.position.x + Math.sin(angle) * dist;
+    const cz = this.state.player.position.z - Math.cos(angle) * dist;
+    const convoyHdg = normalizeHeading(this.state.player.headingDeg + 95);
+
+    const cargoShip = this.spawnVesselAt(manifest.bp, cx, cz, convoyHdg, false);
+    cargoShip.name = manifest.name;
+    cargoShip.hullNumber = manifest.hull;
+    cargoShip.isMissionTarget = true;
+    cargoShip.detected = true;
+    cargoShip.classified = true;
+    cargoShip.sonarQuality = 96;
+
+    // Armed escort destroyer steaming 380m off the cargo ship's beam (fires back when you uncloak!)
+    const escort = this.spawnVesselAt('guided_destroyer', cx - 360, cz + 220, convoyHdg, false);
+    escort.detected = true;
+    this.state.selectedTargetId = cargoShip.id;
+
+    const brg = Math.round(computeBearingDeg(this.state.player.position, cargoShip.position));
+    const order: ActiveTacticalOrder = {
+      id: `eam-${seq}-${Math.round(this.state.elapsedSec)}`,
+      sequenceNumber: seq,
+      kind: 'hunt_cargo',
+      precedence: 'FLASH // IMMEDIATE',
+      issuer,
+      authCode,
+      title: `INTERDICT CARGO VESSEL: ${manifest.name.toUpperCase()} (${manifest.hull})`,
+      directiveText: isSpace
+        ? `INTERCEPT & DESTROY CONTRABAND TRANSPORT '${manifest.name.toUpperCase()}' (${manifest.hull}) HAULING ${manifest.cargo.toUpperCase()}. DESTROYER ESCORT PRESENT — CLOAK AFTER FIRING TO EVADE RETURN MISSILES.`
+        : `HUNT DOWN & SINK CONTRABAND VESSEL '${manifest.name.toUpperCase()}' (${manifest.hull}) CARRYING ${manifest.cargo.toUpperCase()}. DESTROYER ESCORT SCREENING — RE-ENGAGE STEALTH AFTER TORPEDO LAUNCH.`,
+      targetVesselId: cargoShip.id,
+      targetName: `${manifest.name} (${manifest.hull})`,
+      currentRangeMeters: dist,
+      bearingDeg: brg,
+      inLaunchBasket: true,
+      rewardCredits: 2200,
+      completed: false,
+    };
+    this.state.activeOrder = order;
+    this.pushEvent({
+      type: 'radio_message',
+      message: `📡 FLASH ORDER [${authCode}]: Hunt down & destroy ${manifest.name} (${manifest.hull}) — BRG ${String(brg).padStart(3, '0')}°!`,
+      severity: 'info',
+    });
+    return order;
+  }
+
+  private stepClassifiedOrders(dt: number): void {
+    if (this.nextOrderTimerSec > 0) {
+      this.nextOrderTimerSec -= dt;
+      if (this.nextOrderTimerSec <= 0) {
+        this.issueNextClassifiedOrder();
+      }
+      return;
+    }
+
+    const order = this.state.activeOrder;
+    if (!order || order.completed) return;
+
+    if (order.kind === 'nuke_city_close' && order.targetLandId) {
+      const city = this.state.landTargets.find((lt) => lt.id === order.targetLandId);
+      if (!city) return;
+      order.currentRangeMeters = Math.round(
+        horizontalDistanceMeters(this.state.player.position, city.position),
+      );
+      order.bearingDeg = Math.round(computeBearingDeg(this.state.player.position, city.position));
+      order.inLaunchBasket = order.currentRangeMeters <= (order.maxLaunchRangeMeters ?? 2650);
+
+      if (city.destroyed) {
+        order.completed = true;
+        this.state.ordersCompleted += 1;
+        this.state.sessionCreditsEarned += order.rewardCredits;
+        this.nextOrderTimerSec = 7.0;
+        this.pushEvent({
+          type: 'radio_message',
+          message: `✔ EAM ORDER COMPLETE: ${city.name} obliterated! (+${order.rewardCredits} CR Command Bounty) — Next dispatch in 7s.`,
+          severity: 'success',
+        });
+      }
+    } else if (order.targetVesselId) {
+      const ship = this.state.vessels.find((v) => v.id === order.targetVesselId);
+      if (!ship || ship.destroyed) {
+        order.completed = true;
+        this.state.ordersCompleted += 1;
+        this.state.sessionCreditsEarned += order.rewardCredits;
+        this.nextOrderTimerSec = 6.5;
+        this.pushEvent({
+          type: 'radio_message',
+          message: `✔ FLASH ORDER COMPLETE: ${order.targetName} confirmed destroyed! (+${order.rewardCredits} CR Command Bounty) — Next dispatch in 6s.`,
+          severity: 'success',
+        });
+        return;
+      }
+      order.currentRangeMeters = Math.round(
+        horizontalDistanceMeters(this.state.player.position, ship.position),
+      );
+      order.bearingDeg = Math.round(computeBearingDeg(this.state.player.position, ship.position));
+      order.inLaunchBasket = true;
     }
   }
 
