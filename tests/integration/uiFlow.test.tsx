@@ -1,7 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
 import { App } from '@/App';
 import { ALL_VESSEL_BLUEPRINTS } from '@/game/data/vessels';
+import { EffectsManager } from '@/game/renderer/EffectsManager';
+import { modelAssetLoader } from '@/game/renderer/ModelAssetLoader';
 import {
   buildProjectileMesh,
   buildSubmarineMesh,
@@ -14,7 +17,7 @@ import {
 } from '@/game/renderer/SpaceModels';
 
 describe('Full UI & 3D Model Verification — Naval Ocean & Solar System Cloaking Modes', () => {
-  it('constructs 3D Three.js meshes for all Naval and Space submarines, vessels, and weapons', () => {
+  it('constructs 3D Three.js meshes for all Naval and Space submarines, vessels, and weapons', async () => {
     for (const subId of ['virginia', 'seawolf', 'astute'] as const) {
       const navalRig = buildSubmarineMesh(subId);
       const spaceRig = buildSpaceSubmarineMesh(subId);
@@ -28,6 +31,25 @@ describe('Full UI & 3D Model Verification — Naval Ocean & Solar System Cloakin
     expect(buildProjectileMesh('mk48_torpedo').children.length).toBeGreaterThan(1);
     expect(buildSpaceProjectileMesh('mk48_torpedo').children.length).toBeGreaterThan(1);
     expect(buildSpaceProjectileMesh('tomahawk_strike').children.length).toBeGreaterThan(1);
+
+    const testScene = new THREE.Scene();
+    const cam = new THREE.PerspectiveCamera(50, 1.5, 0.5, 5000);
+    cam.position.set(0, 20, 60);
+    const fx = new EffectsManager(testScene);
+    fx.spawnExplosion({ x: 0, y: 0, z: -40 }, 1.2);
+    fx.spawnSmokeColumn({ x: 5, y: 2, z: -40 });
+    fx.spawnWakeFoam(0, 0, -20, 8);
+    fx.spawnMissileBroachSplash({ x: 2, y: 0, z: -30 });
+    fx.spawnCavitationBubble({ x: 0, y: -12, z: -10 });
+    fx.spawnMissileExhaust({ x: 0, y: 12, z: -30 });
+    fx.spawnSonarPulseRing({ x: 0, y: -12, z: 0 }, false);
+    fx.update(0.16, cam);
+    fx.dispose();
+
+    const subGroup = new THREE.Group();
+    await expect(
+      modelAssetLoader.applySubmarineOverride('virginia', 'naval', subGroup),
+    ).resolves.toBe(false);
   });
 
   it('transitions cleanly through Naval Ocean Patrol, WW3, Drydock, and Sandbox', async () => {

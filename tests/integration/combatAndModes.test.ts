@@ -187,4 +187,71 @@ describe('Weapons, Open World DEFCON Escalation, Sandbox & WW3 Campaign (Integra
     expect(careerStore.getProfile().completedMissions).toContain('op_polar_spear');
     expect(careerStore.purchaseUpgrade('virginia', 'hullCoatingLevel', 700)).toBe(true);
   });
+
+  it('guides Space Mode Hyper-Dart missiles, Nova-9 Antimatter missiles, and Quantum Torpedoes in 3D to destroy orbital targets across different depths', () => {
+    const engine = new GameWorldEngine({
+      domain: 'space',
+      mode: 'open_world',
+      sectorId: 'saturn_titan',
+      subClassId: 'seawolf',
+      upgrades: {
+        hullCoatingLevel: 1,
+        propulsorLevel: 1,
+        sonarArrayLevel: 1,
+        weaponsBayLevel: 1,
+      },
+    });
+    const snap = engine.getSnapshot();
+    // Place player deep in orbital plane (195m) while targets orbit at 25m-97m
+    snap.player.depthMeters = 195;
+    snap.player.targetDepthMeters = 195;
+
+    // 1. Fire Nova-9 Antimatter VLS missile at moving orbital target ahead of bow without manual selection
+    engine.selectTarget(null);
+    const firstTarget = snap.vessels[0]!;
+    firstTarget.hull = 140;
+    firstTarget.position = { x: 40, y: -firstTarget.depthMeters, z: -620 };
+    const novaRes = engine.fireVlsMissile('tomahawk_strike');
+    expect(novaRes.projectile).not.toBeNull();
+    expect(novaRes.projectile?.targetId).toBe(firstTarget.id);
+
+    for (let i = 0; i < 120; i++) {
+      engine.step(0.1);
+      if (firstTarget.destroyed) break;
+    }
+    expect(firstTarget.destroyed).toBe(true);
+
+    // 2. Fire Hyper-Dart Hypersonic ASM at second moving target at 79m orbital depth
+    snap.player.vlsCooldownSec = 0;
+    const secondTarget = snap.vessels.find((v) => !v.destroyed)!;
+    secondTarget.depthMeters = 79;
+    secondTarget.position = { x: -240, y: -79, z: -1050 };
+    secondTarget.hull = 95;
+    engine.selectTarget(secondTarget.id);
+
+    const dartRes = engine.fireVlsMissile('ugm84_harpoon');
+    expect(dartRes.projectile).not.toBeNull();
+
+    for (let i = 0; i < 120; i++) {
+      engine.step(0.1);
+      if (secondTarget.destroyed) break;
+    }
+    expect(secondTarget.destroyed).toBe(true);
+
+    // 3. Fire Quantum Phase-Torpedo from 195m depth up at a 43m target
+    const thirdTarget = snap.vessels.find((v) => !v.destroyed)!;
+    thirdTarget.depthMeters = 43;
+    thirdTarget.position = { x: 60, y: -43, z: -640 };
+    thirdTarget.hull = 100;
+    engine.selectTarget(thirdTarget.id);
+
+    const qTorp = engine.fireTorpedo();
+    expect(qTorp).not.toBeNull();
+
+    for (let i = 0; i < 200; i++) {
+      engine.step(0.1);
+      if (thirdTarget.destroyed) break;
+    }
+    expect(thirdTarget.destroyed).toBe(true);
+  });
 });

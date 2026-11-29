@@ -16,6 +16,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes('node_modules/postprocessing') || id.includes('node_modules/n8ao')) {
+            return 'three-postfx';
+          }
           if (id.includes('node_modules/three')) {
             return 'three-engine';
           }

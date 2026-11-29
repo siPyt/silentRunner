@@ -27,12 +27,21 @@ export function stepWorldVesselsAi(params: {
   projectiles: ActiveProjectile[];
   thermoclineDepthMeters: number;
   aiAggression: 'passive' | 'realistic' | 'hostile';
+  isSpaceDomain?: boolean;
   elapsedSec: number;
   dt: number;
 }): CombatEvent[] {
   const events: CombatEvent[] = [];
-  const { vessels, player, projectiles, thermoclineDepthMeters, aiAggression, elapsedSec, dt } =
-    params;
+  const {
+    vessels,
+    player,
+    projectiles,
+    thermoclineDepthMeters,
+    aiAggression,
+    isSpaceDomain = false,
+    elapsedSec,
+    dt,
+  } = params;
 
   for (const v of vessels) {
     const bp = VESSEL_BLUEPRINTS[v.blueprintId];
@@ -43,6 +52,7 @@ export function stepWorldVesselsAi(params: {
       v.speedKnots = Math.max(0, v.speedKnots - dt * 1.8);
       if (v.category === 'submarine') {
         v.depthMeters += dt * 9.5;
+        v.position.y = -v.depthMeters;
       }
       const rad = (v.headingDeg * Math.PI) / 180;
       v.position.x += Math.sin(rad) * v.speedKnots * KNOTS_TO_WORLD_MPS * dt;
@@ -61,9 +71,10 @@ export function stepWorldVesselsAi(params: {
       thermoclineDepthMeters,
     );
 
-    // Check if enemy vessel detects the player submarine
-    const playerVisualExposed =
-      player.depthMeters < 10 || (player.periscopeRaised && distToPlayer < 1600);
+    // Check if enemy vessel detects the player submarine / stealth cruiser
+    const playerVisualExposed = isSpaceDomain
+      ? !player.cloaked && distToPlayer < 1500
+      : player.depthMeters < 10 || (player.periscopeRaised && distToPlayer < 1600);
     const acousticDetectionRange =
       (player.radiatedNoiseDb - 76) * 58 * (crossLayer ? 0.45 : 1.0);
     const sensesPlayer =
@@ -143,14 +154,16 @@ export function stepWorldVesselsAi(params: {
         sensesPlayer
       ) {
         v.fireCooldownSec = 24 + Math.random() * 10;
-        const enemyTorp = spawnEnemyTorpedo(v, player);
+        const enemyTorp = spawnEnemyTorpedo(v, player, isSpaceDomain);
         projectiles.push(enemyTorp);
         events.push({
           id: `ev-incoming-torp-${elapsedSec}-${enemyTorp.id}`,
           timestamp: elapsedSec,
           type: 'incoming_torpedo',
           position: { ...v.position },
-          message: `CONN, SONAR! Transient — ${v.classified ? v.name : 'Hostile'} launched torpedo in the water!`,
+          message: isSpaceDomain
+            ? `ALERT! ${v.classified ? v.name : 'Hostile Warship'} launched Quantum Torpedo on intercept!`
+            : `CONN, SONAR! Transient — ${v.classified ? v.name : 'Hostile'} launched torpedo in the water!`,
           severity: 'critical',
         });
       }
@@ -167,6 +180,7 @@ export function stepWorldVesselsAi(params: {
     if (v.category === 'submarine') {
       const dDiff = v.targetDepthMeters - v.depthMeters;
       v.depthMeters += Math.sign(dDiff) * Math.min(Math.abs(dDiff), 4.5 * dt);
+      v.position.y = -v.depthMeters;
     }
 
     const rad = (v.headingDeg * Math.PI) / 180;

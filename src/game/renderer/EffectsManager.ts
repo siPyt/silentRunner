@@ -1,231 +1,515 @@
 import * as THREE from 'three';
 import type { Vec3 } from '@/types/game';
 
-interface TransientPuff {
-  mesh: THREE.Mesh;
+type PuffKind = 'fireball' | 'smoke' | 'cavitation' | 'exhaust' | 'plume' | 'wake';
+
+interface VolumetricPuff {
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  kind: PuffKind;
   velocity: THREE.Vector3;
   age: number;
   maxAge: number;
   startScale: number;
   endScale: number;
-  fadeOpacity: number;
+  aspectY: number;
+  spinSpeed: number;
+  rotationZ: number;
 }
 
 interface ExpandingRing {
-  mesh: THREE.Mesh;
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   age: number;
   maxAge: number;
   maxScale: number;
 }
 
+const BILLBOARD_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
 /**
- * Manages 3D combat VFX: cavitation bubble trails, surface Kelvin foam wakes,
- * VLS missile water broaches, towering torpedo water plumes, shockwaves, and active sonar rings.
+ * Procedural 4-octave FBM volumetric shader for blackbody fireballs, rolling dark smoke,
+ * aerated underwater cavitation clouds, and rocket exhaust plumes.
+ * Shared GLSL source allows Three.js to compile the WebGLProgram once and share it across all puffs.
+ */
+const VOLUMETRIC_PUFF_FRAG = /* glsl */ `
+  uniform float uAgeNorm;
+  uniform float uSeed;
+  uniform float uOpacity;
+  uniform float uMode; // 0 = fireball, 1 = dark smoke, 2 = cavitation/underwater bubble, 3 = rocket exhaust
+  varying vec2 vUv;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+    for (int i = 0; i < 4; i++) {
+      v += amp * noise2(p);
+      p = rot * p * 2.07 + vec2(1.7, 9.2);
+      amp *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    vec2 centered = (vUv - 0.5) * 2.0;
+    float dist = length(centered);
+    if (dist > 1.0) discard;
+
+    vec2 animUv = centered * 2.2 + vec2(uSeed * 11.3, -uAgeNorm * 1.85 + uSeed * 5.7);
+    float n1 = fbm(animUv);
+    float n2 = fbm(animUv * 2.1 - vec2(uAgeNorm * 1.1, uAgeNorm * 2.2));
+    float turb = mix(n1, n2, 0.45);
+
+    // Organic billowing silhouette with FBM-eroded outer boundary
+    float radialMask = smoothstep(1.0, 0.22, dist + (turb - 0.5) * 0.48);
+    float lifeFade = (1.0 - smoothstep(0.55, 1.0, uAgeNorm)) * smoothstep(0.0, 0.06, uAgeNorm + 0.04);
+
+    vec3 col = vec3(1.0);
+    float alpha = radialMask * lifeFade * uOpacity;
+
+    if (uMode < 0.5) {
+      // 0: Blackbody naval/space explosion fireball -> cooling dark smoke rim
+      float heat = clamp((1.0 - dist * 0.88) * (1.12 - uAgeNorm * 0.85) + (turb - 0.45) * 0.55, 0.0, 1.0);
+      vec3 soot = vec3(0.07, 0.08, 0.11);
+      vec3 ember = vec3(0.68, 0.14, 0.03);
+      vec3 orangeFire = vec3(1.0, 0.48, 0.08);
+      vec3 whiteCore = vec3(1.0, 0.97, 0.82);
+
+      col = mix(soot, ember, smoothstep(0.12, 0.38, heat));
+      col = mix(col, orangeFire, smoothstep(0.38, 0.68, heat));
+      col = mix(col, whiteCore, smoothstep(0.68, 0.94, heat));
+      // Boost HDR emissive intensity on early detonation frames so BloomEffect catches the blast
+      col *= 1.0 + (1.0 - uAgeNorm) * heat * 2.4;
+      alpha *= clamp(0.45 + turb * 0.75, 0.0, 1.0);
+    } else if (uMode < 1.5) {
+      // 1: Billowing dark oil/hull smoke with subtle warm base bounce
+      float shade = mix(0.06, 0.24, turb * (1.0 - dist * 0.35));
+      vec3 baseSmoke = vec3(shade, shade * 1.04, shade * 1.12);
+      vec3 emberGlow = vec3(0.85, 0.28, 0.06) * (1.0 - smoothstep(0.0, 0.35, uAgeNorm)) * (1.0 - dist);
+      col = baseSmoke + emberGlow * 0.35;
+      alpha *= smoothstep(0.18, 0.72, turb + 0.25);
+    } else if (uMode < 2.5) {
+      // 2: Aerated underwater cavitation micro-bubbles
+      float cellular = smoothstep(0.34, 0.78, n2);
+      col = mix(vec3(0.45, 0.82, 0.96), vec3(0.92, 0.98, 1.0), cellular);
+      alpha *= (0.35 + cellular * 0.65);
+    } else {
+      // 3: VLS / torpedo rocket exhaust trail with hot ignition core
+      float core = (1.0 - uAgeNorm * 1.8) * (1.0 - dist);
+      vec3 smoke = mix(vec3(0.62, 0.68, 0.76), vec3(0.92, 0.95, 0.99), turb);
+      vec3 flame = vec3(1.4, 0.78, 0.32);
+      col = mix(smoke, flame, clamp(core * 1.4, 0.0, 1.0));
+      alpha *= 0.78;
+    }
+
+    if (alpha < 0.008) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+/**
+ * Volumetric towering water geyser & VLS missile broach spray shader.
+ */
+const VOLUMETRIC_PLUME_FRAG = /* glsl */ `
+  uniform float uAgeNorm;
+  uniform float uSeed;
+  uniform float uOpacity;
+  varying vec2 vUv;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+  }
+
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * noise2(p);
+      p *= vec2(2.1, 1.85);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    // Tapered fountain column wider near base spray & crown
+    float x = (vUv.x - 0.5) * 2.0;
+    float y = vUv.y;
+    float envelope = mix(0.68, 0.42, smoothstep(0.0, 0.75, y)) + smoothstep(0.65, 1.0, y) * 0.22;
+
+    float streak = fbm(vec2(x * 4.5 + uSeed * 7.1, y * 5.2 - uAgeNorm * 3.4));
+    float mist = fbm(vec2(x * 2.2 - uSeed * 3.3, y * 2.8 - uAgeNorm * 1.8));
+
+    float horizMask = smoothstep(envelope, envelope * 0.18, abs(x) + (mist - 0.5) * 0.28);
+    float vertMask = smoothstep(0.0, 0.12, y) * smoothstep(1.0, 0.62, y + (streak - 0.5) * 0.22);
+    float lifeFade = 1.0 - smoothstep(0.45, 1.0, uAgeNorm);
+
+    float alpha = horizMask * vertMask * lifeFade * uOpacity * (0.55 + streak * 0.55);
+    if (alpha < 0.01) discard;
+
+    vec3 deepSpray = vec3(0.68, 0.85, 0.95);
+    vec3 sunlitFoam = vec3(0.97, 0.99, 1.0);
+    vec3 col = mix(deepSpray, sunlitFoam, clamp(streak * 0.85 + y * 0.35, 0.0, 1.0));
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+/**
+ * Lacy aerated Kelvin surface wake & shockwave ring shaders.
+ */
+const WAKE_FOAM_FRAG = /* glsl */ `
+  uniform float uAgeNorm;
+  uniform float uSeed;
+  uniform float uOpacity;
+  varying vec2 vUv;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(234.12, 567.89));
+    p += dot(p, p + 19.19);
+    return fract(p.x * p.y);
+  }
+
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+
+  void main() {
+    vec2 p = (vUv - 0.5) * 2.0;
+    float d = length(p);
+    if (d > 1.0) discard;
+
+    float n = noise2(p * 4.5 + vec2(uSeed * 9.0, uAgeNorm * 1.4)) * 0.65
+            + noise2(p * 9.5 - vec2(uAgeNorm * 2.0, uSeed * 4.0)) * 0.35;
+
+    float lacy = smoothstep(0.32 + uAgeNorm * 0.28, 0.78, n);
+    float radial = smoothstep(1.0, 0.25, d);
+    float alpha = lacy * radial * (1.0 - uAgeNorm) * uOpacity;
+    if (alpha < 0.008) discard;
+
+    vec3 foamCol = mix(vec3(0.72, 0.90, 0.98), vec3(0.96, 0.99, 1.0), lacy);
+    gl_FragColor = vec4(foamCol, alpha);
+  }
+`;
+
+const SONAR_RING_FRAG = /* glsl */ `
+  uniform float uAgeNorm;
+  uniform vec3 uColor;
+  varying vec2 vUv;
+
+  void main() {
+    vec2 p = (vUv - 0.5) * 2.0;
+    float r = length(p);
+    if (r > 1.0 || r < 0.62) discard;
+
+    // Sharp leading acoustic wavefront with soft trailing decay
+    float band = smoothstep(0.62, 0.93, r) * smoothstep(1.0, 0.93, r);
+    float alpha = band * (1.0 - uAgeNorm) * 0.78;
+    if (alpha < 0.006) discard;
+
+    gl_FragColor = vec4(uColor * 1.35, alpha);
+  }
+`;
+
+/**
+ * Manages GPU volumetric GLSL combat VFX: blackbody explosions, rolling smoke columns,
+ * aerated Kelvin foam wakes, VLS missile water broaches, towering torpedo water plumes,
+ * cavitation bubble trails, and active sonar wavefront rings.
  */
 export class EffectsManager {
   private readonly group = new THREE.Group();
-  private puffs: TransientPuff[] = [];
+  private puffs: VolumetricPuff[] = [];
   private rings: ExpandingRing[] = [];
-  private sharedSphereGeo = new THREE.SphereGeometry(1, 10, 8);
-  private sharedColumnGeo = new THREE.CylinderGeometry(0.65, 1.8, 1, 12);
-  private sharedRingGeo = new THREE.RingGeometry(0.82, 1.0, 40);
+  private readonly sharedQuadGeo = new THREE.PlaneGeometry(1, 1);
+  private readonly sharedPlumeGeo = new THREE.PlaneGeometry(1, 1);
+  private readonly sharedHorizontalGeo = new THREE.PlaneGeometry(1, 1);
+  private readonly tempCamPos = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
-    this.sharedRingGeo.rotateX(-Math.PI / 2);
+    // Shift plume pivot near base so water geysers erupt upward from the ocean surface
+    this.sharedPlumeGeo.translate(0, 0.42, 0);
+    this.sharedHorizontalGeo.rotateX(-Math.PI / 2);
     scene.add(this.group);
+  }
+
+  private createPuffMaterial(mode: number, opacity: number): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uAgeNorm: { value: 0 },
+        uSeed: { value: Math.random() * 100 },
+        uOpacity: { value: opacity },
+        uMode: { value: mode },
+      },
+      vertexShader: BILLBOARD_VERT,
+      fragmentShader: VOLUMETRIC_PUFF_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
   }
 
   spawnCavitationBubble(pos: Vec3, scale = 0.55): void {
     if (this.puffs.length > 260) return;
-    const mat = new THREE.MeshBasicMaterial({
-      color: '#bae6fd',
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(this.sharedSphereGeo, mat);
+    const mat = this.createPuffMaterial(2.0, 0.52);
+    const mesh = new THREE.Mesh(this.sharedQuadGeo, mat);
     mesh.position.set(
-      pos.x + (Math.random() - 0.5) * 0.8,
-      pos.y + (Math.random() - 0.5) * 0.6,
-      pos.z + (Math.random() - 0.5) * 0.8,
+      pos.x + (Math.random() - 0.5) * 0.85,
+      pos.y + (Math.random() - 0.5) * 0.55,
+      pos.z + (Math.random() - 0.5) * 0.85,
     );
     this.group.add(mesh);
     this.puffs.push({
       mesh,
+      kind: 'cavitation',
       velocity: new THREE.Vector3(
-        (Math.random() - 0.5) * 0.8,
-        0.55 + Math.random() * 0.6,
-        (Math.random() - 0.5) * 0.8,
+        (Math.random() - 0.5) * 0.7,
+        0.55 + Math.random() * 0.55,
+        (Math.random() - 0.5) * 0.7,
       ),
       age: 0,
-      maxAge: 1.35,
-      startScale: scale * 0.5,
-      endScale: scale * 2.1,
-      fadeOpacity: 0.42,
+      maxAge: 1.4,
+      startScale: scale * 0.85,
+      endScale: scale * 3.2,
+      aspectY: 1.0,
+      spinSpeed: (Math.random() - 0.5) * 1.4,
+      rotationZ: Math.random() * Math.PI * 2,
     });
   }
 
   spawnWakeFoam(x: number, waveY: number, z: number, width: number): void {
     if (this.puffs.length > 260) return;
-    const mat = new THREE.MeshBasicMaterial({
-      color: '#f0f9ff',
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uAgeNorm: { value: 0 },
+        uSeed: { value: Math.random() * 100 },
+        uOpacity: { value: 0.58 },
+      },
+      vertexShader: BILLBOARD_VERT,
+      fragmentShader: WAKE_FOAM_FRAG,
       transparent: true,
-      opacity: 0.34,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    const mesh = new THREE.Mesh(this.sharedSphereGeo, mat);
+    const mesh = new THREE.Mesh(this.sharedHorizontalGeo, mat);
     mesh.position.set(
-      x + (Math.random() - 0.5) * width * 0.5,
-      waveY + 0.08,
-      z + (Math.random() - 0.5) * width * 0.5,
+      x + (Math.random() - 0.5) * width * 0.35,
+      waveY + 0.12,
+      z + (Math.random() - 0.5) * width * 0.35,
     );
-    mesh.scale.set(width * 0.4, 0.14, width * 0.55);
+    mesh.rotation.y = Math.random() * Math.PI * 2;
     this.group.add(mesh);
     this.puffs.push({
       mesh,
+      kind: 'wake',
       velocity: new THREE.Vector3(0, 0, 0),
       age: 0,
-      maxAge: 2.1,
-      startScale: width * 0.35,
-      endScale: width * 0.95,
-      fadeOpacity: 0.32,
+      maxAge: 2.6,
+      startScale: width * 0.75,
+      endScale: width * 2.05,
+      aspectY: 1.0,
+      spinSpeed: (Math.random() - 0.5) * 0.25,
+      rotationZ: 0,
     });
   }
 
   spawnMissileExhaust(pos: Vec3): void {
     if (this.puffs.length > 280) return;
     const isUnderwater = pos.y < 0;
-    const mat = new THREE.MeshBasicMaterial({
-      color: isUnderwater ? '#e0f2fe' : '#cbd5e1',
-      transparent: true,
-      opacity: 0.58,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(this.sharedSphereGeo, mat);
+    const mat = this.createPuffMaterial(isUnderwater ? 2.0 : 3.0, isUnderwater ? 0.62 : 0.72);
+    const mesh = new THREE.Mesh(this.sharedQuadGeo, mat);
     mesh.position.set(pos.x, pos.y, pos.z);
     this.group.add(mesh);
     this.puffs.push({
       mesh,
+      kind: 'exhaust',
       velocity: new THREE.Vector3(
         (Math.random() - 0.5) * 1.4,
-        isUnderwater ? 2.2 : 0.8,
+        isUnderwater ? 2.2 : 0.75,
         (Math.random() - 0.5) * 1.4,
       ),
       age: 0,
-      maxAge: 1.6,
-      startScale: 0.65,
-      endScale: 3.1,
-      fadeOpacity: 0.55,
+      maxAge: 1.55,
+      startScale: 1.15,
+      endScale: 4.8,
+      aspectY: 1.0,
+      spinSpeed: (Math.random() - 0.5) * 1.8,
+      rotationZ: Math.random() * Math.PI * 2,
     });
   }
 
   spawnMissileBroachSplash(pos: Vec3): void {
-    const splashMat = new THREE.MeshBasicMaterial({
-      color: '#f8fafc',
+    const splashMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uAgeNorm: { value: 0 },
+        uSeed: { value: Math.random() * 100 },
+        uOpacity: { value: 0.9 },
+      },
+      vertexShader: BILLBOARD_VERT,
+      fragmentShader: VOLUMETRIC_PLUME_FRAG,
       transparent: true,
-      opacity: 0.78,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    const col = new THREE.Mesh(this.sharedColumnGeo, splashMat);
-    col.position.set(pos.x, 4.5, pos.z);
+    const col = new THREE.Mesh(this.sharedPlumeGeo, splashMat);
+    col.position.set(pos.x, 0.1, pos.z);
     this.group.add(col);
     this.puffs.push({
       mesh: col,
-      velocity: new THREE.Vector3(0, 8, 0),
+      kind: 'plume',
+      velocity: new THREE.Vector3(0, 1.5, 0),
       age: 0,
-      maxAge: 1.3,
-      startScale: 2.4,
-      endScale: 7.5,
-      fadeOpacity: 0.78,
+      maxAge: 1.5,
+      startScale: 5.5,
+      endScale: 15.5,
+      aspectY: 2.1,
+      spinSpeed: 0,
+      rotationZ: 0,
     });
-    this.spawnRing({ x: pos.x, y: 0.2, z: pos.z }, '#e0f2fe', 22, 1.4);
+    this.spawnRing({ x: pos.x, y: 0.22, z: pos.z }, '#bae6fd', 26, 1.45);
   }
 
   spawnExplosion(pos: Vec3, magnitude = 1.0): void {
-    // 1. Fiery core blast
-    for (let i = 0; i < 10; i++) {
-      const fireMat = new THREE.MeshBasicMaterial({
-        color: i % 2 === 0 ? '#fb923c' : '#fde047',
-        transparent: true,
-        opacity: 0.92,
-        depthWrite: false,
-      });
-      const fireball = new THREE.Mesh(this.sharedSphereGeo, fireMat);
+    // 1. Multi-layered volumetric blackbody fireballs & billowing blast clouds
+    const count = 12;
+    for (let i = 0; i < count; i++) {
+      const fireMat = this.createPuffMaterial(0.0, 0.96);
+      const fireball = new THREE.Mesh(this.sharedQuadGeo, fireMat);
       fireball.position.set(
-        pos.x + (Math.random() - 0.5) * 6 * magnitude,
-        pos.y + Math.random() * 4 * magnitude,
-        pos.z + (Math.random() - 0.5) * 6 * magnitude,
+        pos.x + (Math.random() - 0.5) * 6.5 * magnitude,
+        pos.y + Math.random() * 4.5 * magnitude,
+        pos.z + (Math.random() - 0.5) * 6.5 * magnitude,
       );
       this.group.add(fireball);
       this.puffs.push({
         mesh: fireball,
+        kind: 'fireball',
         velocity: new THREE.Vector3(
-          (Math.random() - 0.5) * 14 * magnitude,
-          (4 + Math.random() * 14) * magnitude,
-          (Math.random() - 0.5) * 14 * magnitude,
+          (Math.random() - 0.5) * 13 * magnitude,
+          (3.5 + Math.random() * 13) * magnitude,
+          (Math.random() - 0.5) * 13 * magnitude,
         ),
         age: 0,
-        maxAge: 1.45,
-        startScale: 2.5 * magnitude,
-        endScale: 10.5 * magnitude,
-        fadeOpacity: 0.92,
+        maxAge: 1.55 + Math.random() * 0.45,
+        startScale: 4.8 * magnitude,
+        endScale: 19.5 * magnitude,
+        aspectY: 1.0,
+        spinSpeed: (Math.random() - 0.5) * 1.9,
+        rotationZ: Math.random() * Math.PI * 2,
       });
     }
 
-    // 2. Towering white water plume geyser if near/at surface
+    // 2. Towering turbulent white-water geyser plume if near/at ocean surface
     if (pos.y > -35) {
-      const plumeMat = new THREE.MeshBasicMaterial({
-        color: '#f0f9ff',
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-      });
-      const plume = new THREE.Mesh(this.sharedColumnGeo, plumeMat);
-      plume.position.set(pos.x, Math.max(0, pos.y) + 8 * magnitude, pos.z);
-      this.group.add(plume);
-      this.puffs.push({
-        mesh: plume,
-        velocity: new THREE.Vector3(0, 18 * magnitude, 0),
-        age: 0,
-        maxAge: 2.4,
-        startScale: 4.5 * magnitude,
-        endScale: 22 * magnitude,
-        fadeOpacity: 0.85,
-      });
+      for (let k = 0; k < 2; k++) {
+        const plumeMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uAgeNorm: { value: 0 },
+            uSeed: { value: Math.random() * 100 },
+            uOpacity: { value: 0.92 },
+          },
+          vertexShader: BILLBOARD_VERT,
+          fragmentShader: VOLUMETRIC_PLUME_FRAG,
+          transparent: true,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const plume = new THREE.Mesh(this.sharedPlumeGeo, plumeMat);
+        plume.position.set(
+          pos.x + (k === 0 ? 0 : (Math.random() - 0.5) * 3 * magnitude),
+          Math.max(0, pos.y),
+          pos.z + (k === 0 ? 0 : (Math.random() - 0.5) * 3 * magnitude),
+        );
+        this.group.add(plume);
+        this.puffs.push({
+          mesh: plume,
+          kind: 'plume',
+          velocity: new THREE.Vector3(0, 3.2 * magnitude, 0),
+          age: 0,
+          maxAge: 2.6 + k * 0.35,
+          startScale: (9.0 - k * 2) * magnitude,
+          endScale: (32.0 - k * 4) * magnitude,
+          aspectY: 2.35,
+          spinSpeed: 0,
+          rotationZ: 0,
+        });
+      }
     }
 
-    // 3. Expanding shockwave ring
+    // 3. Expanding supersonic shockwave ring
     this.spawnRing(
       { x: pos.x, y: Math.max(-2, pos.y + 0.35), z: pos.z },
       '#7dd3fc',
-      58 * magnitude,
-      1.9,
+      64 * magnitude,
+      1.95,
     );
   }
 
   spawnSmokeColumn(pos: Vec3): void {
     if (this.puffs.length > 280) return;
-    const smokeMat = new THREE.MeshBasicMaterial({
-      color: '#1e293b',
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
-    });
-    const smoke = new THREE.Mesh(this.sharedSphereGeo, smokeMat);
+    const smokeMat = this.createPuffMaterial(1.0, 0.68);
+    const smoke = new THREE.Mesh(this.sharedQuadGeo, smokeMat);
     smoke.position.set(
-      pos.x + (Math.random() - 0.5) * 4,
-      pos.y + 5,
-      pos.z + (Math.random() - 0.5) * 4,
+      pos.x + (Math.random() - 0.5) * 4.2,
+      pos.y + 4.5,
+      pos.z + (Math.random() - 0.5) * 4.2,
     );
     this.group.add(smoke);
     this.puffs.push({
       mesh: smoke,
-      velocity: new THREE.Vector3((Math.random() - 0.5) * 2.5, 6.5, (Math.random() - 0.5) * 2.5),
+      kind: 'smoke',
+      velocity: new THREE.Vector3(
+        (Math.random() - 0.5) * 2.6,
+        6.8 + Math.random() * 1.8,
+        (Math.random() - 0.5) * 2.6,
+      ),
       age: 0,
-      maxAge: 3.2,
-      startScale: 2.8,
-      endScale: 11.5,
-      fadeOpacity: 0.55,
+      maxAge: 3.6,
+      startScale: 5.2,
+      endScale: 21.0,
+      aspectY: 1.0,
+      spinSpeed: (Math.random() - 0.5) * 0.85,
+      rotationZ: Math.random() * Math.PI * 2,
     });
   }
 
@@ -234,38 +518,65 @@ export class EffectsManager {
   }
 
   private spawnRing(pos: Vec3, colorHex: string, maxScale: number, maxAge: number): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uAgeNorm: { value: 0 },
+        uColor: { value: new THREE.Color(colorHex) },
+      },
+      vertexShader: BILLBOARD_VERT,
+      fragmentShader: SONAR_RING_FRAG,
       transparent: true,
-      opacity: 0.68,
-      side: THREE.DoubleSide,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    const mesh = new THREE.Mesh(this.sharedRingGeo, mat);
+    const mesh = new THREE.Mesh(this.sharedHorizontalGeo, mat);
     mesh.position.set(pos.x, pos.y, pos.z);
     this.group.add(mesh);
     this.rings.push({ mesh, age: 0, maxAge, maxScale });
   }
 
-  update(dt: number): void {
+  update(dt: number, camera?: THREE.Camera): void {
+    if (camera) {
+      camera.getWorldPosition(this.tempCamPos);
+    }
+
     for (let i = this.puffs.length - 1; i >= 0; i--) {
       const p = this.puffs[i]!;
       p.age += dt;
       if (p.age >= p.maxAge) {
         this.group.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
+        p.mesh.material.dispose();
         this.puffs.splice(i, 1);
         continue;
       }
+
       const t = p.age / p.maxAge;
       p.mesh.position.addScaledVector(p.velocity, dt);
-      const s = THREE.MathUtils.lerp(p.startScale, p.endScale, t);
-      if (p.mesh.geometry === this.sharedColumnGeo) {
-        p.mesh.scale.set(s * 0.35, s * 1.35, s * 0.35);
+
+      // Ease-out expansion curve for realistic blast deceleration
+      const eased = 1 - Math.pow(1 - t, 2.1);
+      const s = THREE.MathUtils.lerp(p.startScale, p.endScale, eased);
+
+      if (p.kind === 'wake') {
+        p.mesh.scale.set(s, 1, s * 1.25);
+        p.mesh.rotation.y += p.spinSpeed * dt;
+      } else if (p.kind === 'plume') {
+        p.mesh.scale.set(s * 0.55, s * p.aspectY, 1);
+        if (camera) {
+          const dx = this.tempCamPos.x - p.mesh.position.x;
+          const dz = this.tempCamPos.z - p.mesh.position.z;
+          p.mesh.rotation.set(0, Math.atan2(dx, dz), 0);
+        }
       } else {
-        p.mesh.scale.setScalar(s);
+        p.mesh.scale.set(s, s * p.aspectY, s);
+        p.rotationZ += p.spinSpeed * dt;
+        if (camera) {
+          p.mesh.quaternion.copy(camera.quaternion);
+          p.mesh.rotateZ(p.rotationZ);
+        }
       }
-      (p.mesh.material as THREE.MeshBasicMaterial).opacity = p.fadeOpacity * (1 - t);
+
+      p.mesh.material.uniforms['uAgeNorm']!.value = t;
     }
 
     for (let i = this.rings.length - 1; i >= 0; i--) {
@@ -273,26 +584,26 @@ export class EffectsManager {
       r.age += dt;
       if (r.age >= r.maxAge) {
         this.group.remove(r.mesh);
-        (r.mesh.material as THREE.Material).dispose();
+        r.mesh.material.dispose();
         this.rings.splice(i, 1);
         continue;
       }
       const t = r.age / r.maxAge;
-      const scale = Math.max(1, r.maxScale * t);
-      r.mesh.scale.setScalar(scale);
-      (r.mesh.material as THREE.MeshBasicMaterial).opacity = 0.68 * (1 - t);
+      const scale = Math.max(1, r.maxScale * 2 * t);
+      r.mesh.scale.set(scale, 1, scale);
+      r.mesh.material.uniforms['uAgeNorm']!.value = t;
     }
   }
 
   dispose(): void {
     for (const p of this.puffs) {
-      (p.mesh.material as THREE.Material).dispose();
+      p.mesh.material.dispose();
     }
     for (const r of this.rings) {
-      (r.mesh.material as THREE.Material).dispose();
+      r.mesh.material.dispose();
     }
-    this.sharedSphereGeo.dispose();
-    this.sharedColumnGeo.dispose();
-    this.sharedRingGeo.dispose();
+    this.sharedQuadGeo.dispose();
+    this.sharedPlumeGeo.dispose();
+    this.sharedHorizontalGeo.dispose();
   }
 }

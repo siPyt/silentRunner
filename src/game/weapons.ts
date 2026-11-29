@@ -10,16 +10,73 @@ import type {
   ActiveProjectile,
   CombatEvent,
   PlayerSubmarineState,
+  Vec3,
   WorldVessel,
 } from '@/types/game';
 
 let projectileSeq = 1;
+
+/**
+ * Computes the closest point on 3D line segment AB to point P to prevent high-speed
+ * missile/torpedo tunneling across frames (especially under 2x/4x time compression).
+ */
+function closestPointOnSegment(a: Vec3, b: Vec3, p: Vec3): Vec3 {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const abz = b.z - a.z;
+  const lenSq = abx * abx + aby * aby + abz * abz;
+  if (lenSq < 1e-6) return a;
+  const apx = p.x - a.x;
+  const apy = p.y - a.y;
+  const apz = p.z - a.z;
+  const t = Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / lenSq));
+  return {
+    x: a.x + abx * t,
+    y: a.y + aby * t,
+    z: a.z + abz * t,
+  };
+}
+
+/**
+ * Finds the best live vessel within the weapon's forward seeker cone when fired
+ * without a pre-locked target or when the primary target was already destroyed.
+ */
+function acquireSeekerTarget(
+  proj: ActiveProjectile,
+  vessels: WorldVessel[],
+  isSpaceDomain: boolean,
+  maxRangeMeters: number,
+  halfConeDeg: number,
+): WorldVessel | null {
+  let best: WorldVessel | null = null;
+  let bestScore = Infinity;
+
+  for (const v of vessels) {
+    if (v.destroyed) continue;
+    if (!isSpaceDomain && proj.weaponType !== 'mk48_torpedo') {
+      if (v.category === 'submarine' && v.depthMeters > 10) continue;
+    }
+    const dist = horizontalDistanceMeters(proj.position, v.position);
+    if (dist > maxRangeMeters) continue;
+    const brg = computeBearingDeg(proj.position, v.position);
+    const offBoresight = Math.abs(shortestAngleDeltaDeg(proj.headingDeg, brg));
+    if (offBoresight > halfConeDeg) continue;
+
+    const score = dist + offBoresight * 18;
+    if (score < bestScore) {
+      bestScore = score;
+      best = v;
+    }
+  }
+  return best;
+}
 
 export function spawnPlayerTorpedo(
   player: PlayerSubmarineState,
   target: WorldVessel | null,
   infiniteAmmo: boolean,
   reloadSeconds: number,
+  isSpaceDomain = false,
 ): ActiveProjectile | null {
   const readyTube = player.tubes.find((t) => t.ready);
   if (!readyTube) return null;
@@ -47,17 +104,23 @@ export function spawnPlayerTorpedo(
       z: player.position.z - Math.cos(bowRad) * 22,
     },
     velocity: { x: 0, y: 0, z: 0 },
-    headingDeg: player.headingDeg,
+    headingDeg: isSpaceDomain ? heading : player.headingDeg,
     commandedHeadingDeg: heading,
     pitchDeg: 0,
-    speedKnots: 54,
+    speedKnots: isSpaceDomain ? 76 : 54,
     depthMeters: player.depthMeters,
-    targetDepthMeters: target ? target.depthMeters + 3 : player.depthMeters,
+    targetDepthMeters: target
+      ? isSpaceDomain
+        ? target.depthMeters
+        : target.category === 'submarine'
+          ? target.depthMeters
+          : 4.5
+      : player.depthMeters,
     wireIntact: true,
     seekerActive: true,
     phase: 'torpedo_run',
     fuelRemainingSec: 95,
-    armingDelaySec: 1.6,
+    armingDelaySec: isSpaceDomain ? 0.55 : 1.4,
     damage: 115,
     exploded: false,
   };
@@ -88,16 +151,16 @@ export function spawnPlayerVlsMissile(
 
   if (!infiniteAmmo) {
     if (weaponType === 'ugm84_harpoon') {
-      if (player.harpoonReserve <= 0) return { projectile: null, reason: 'No Harpoons remaining' };
+      if (player.harpoonReserve <= 0) return { projectile: null, reason: 'No missiles remaining' };
       player.harpoonReserve -= 1;
     } else {
       if (player.tomahawkReserve <= 0)
-        return { projectile: null, reason: 'No Tomahawks remaining' };
+        return { projectile: null, reason: 'No strike missiles remaining' };
       player.tomahawkReserve -= 1;
     }
   }
 
-  player.vlsCooldownSec = 2.2;
+  player.vlsCooldownSec = 2.0;
 
   const launchBearing = target
     ? computeBearingDeg(player.position, target.position)
@@ -111,21 +174,21 @@ export function spawnPlayerVlsMissile(
       targetId: target?.id ?? null,
       position: {
         x: player.position.x,
-        y: -player.depthMeters + 3,
+        y: -player.depthMeters + 3.5,
         z: player.position.z,
       },
       velocity: { x: 0, y: 18, z: 0 },
       headingDeg: launchBearing,
       commandedHeadingDeg: launchBearing,
-      pitchDeg: 85,
-      speedKnots: 38,
-      depthMeters: Math.max(0, player.depthMeters - 3),
-      targetDepthMeters: 0,
+      pitchDeg: isSpaceDomain ? 18 : 85,
+      speedKnots: isSpaceDomain ? 185 : 38,
+      depthMeters: Math.max(0, player.depthMeters - 3.5),
+      targetDepthMeters: target ? target.depthMeters : 0,
       wireIntact: false,
       seekerActive: true,
       phase: isSpaceDomain ? 'sea_skim' : 'underwater_launch',
-      fuelRemainingSec: 75,
-      armingDelaySec: 1.0,
+      fuelRemainingSec: 80,
+      armingDelaySec: isSpaceDomain ? 0.45 : 1.0,
       damage: weaponType === 'tomahawk_strike' ? 165 : 105,
       exploded: false,
     },
@@ -135,10 +198,12 @@ export function spawnPlayerVlsMissile(
 export function spawnEnemyTorpedo(
   vessel: WorldVessel,
   player: PlayerSubmarineState,
+  isSpaceDomain = false,
 ): ActiveProjectile {
   const bearing = computeBearingDeg(vessel.position, player.position);
   const rad = (bearing * Math.PI) / 180;
-  const startDepth = vessel.category === 'submarine' ? vessel.depthMeters : 8;
+  const startDepth =
+    isSpaceDomain || vessel.category === 'submarine' ? vessel.depthMeters : 8;
   return {
     id: `proj-enemy-${projectileSeq++}`,
     weaponType: 'mk48_torpedo',
@@ -153,14 +218,14 @@ export function spawnEnemyTorpedo(
     headingDeg: bearing,
     commandedHeadingDeg: bearing,
     pitchDeg: 0,
-    speedKnots: 47,
+    speedKnots: isSpaceDomain ? 58 : 47,
     depthMeters: startDepth,
     targetDepthMeters: player.depthMeters,
     wireIntact: false,
     seekerActive: true,
     phase: 'torpedo_run',
     fuelRemainingSec: 70,
-    armingDelaySec: 2.2,
+    armingDelaySec: 2.0,
     damage: 34,
     exploded: false,
   };
@@ -168,7 +233,8 @@ export function spawnEnemyTorpedo(
 
 /**
  * Steps all active torpedoes and VLS cruise missiles, handling wire-breaks,
- * acoustic decoy seduction, underwater broaching, sea-skimming, and target impacts.
+ * acoustic/ECM decoy seduction, underwater broaching, 3D orbital vector homing in space,
+ * sea-skimming in naval oceans, and swept segment impact detection.
  */
 export function stepProjectiles(params: {
   projectiles: ActiveProjectile[];
@@ -176,11 +242,21 @@ export function stepProjectiles(params: {
   vessels: WorldVessel[];
   decoys: AcousticDecoy[];
   invulnerablePlayer: boolean;
+  isSpaceDomain?: boolean;
   elapsedSec: number;
   dt: number;
 }): CombatEvent[] {
   const events: CombatEvent[] = [];
-  const { projectiles, player, vessels, decoys, invulnerablePlayer, elapsedSec, dt } = params;
+  const {
+    projectiles,
+    player,
+    vessels,
+    decoys,
+    invulnerablePlayer,
+    isSpaceDomain = false,
+    elapsedSec,
+    dt,
+  } = params;
 
   for (const proj of projectiles) {
     if (proj.exploded) continue;
@@ -192,15 +268,20 @@ export function stepProjectiles(params: {
       continue;
     }
 
+    const prevPos: Vec3 = {
+      x: proj.position.x,
+      y: proj.position.y,
+      z: proj.position.z,
+    };
+
     if (proj.weaponType === 'mk48_torpedo') {
-      // Wire integrity check for player torpedoes
+      // Wire integrity check for player torpedoes (optical/quantum tether)
       if (proj.ownerId === 'player' && proj.wireIntact) {
-        if (Math.abs(player.speedKnots) > 25) {
+        if (Math.abs(player.speedKnots) > (isSpaceDomain ? 32 : 25)) {
           proj.wireIntact = false;
         }
       }
 
-      // Determine guidance target (decoy seduction check first)
       let desiredHeading = proj.commandedHeadingDeg;
       let desiredDepth = proj.targetDepthMeters;
 
@@ -217,7 +298,7 @@ export function stepProjectiles(params: {
       if (seducingDecoy) {
         desiredHeading = computeBearingDeg(proj.position, seducingDecoy.position);
         desiredDepth = seducingDecoy.depthMeters;
-        if (horizontalDistanceMeters(proj.position, seducingDecoy.position) < 18) {
+        if (horizontalDistanceMeters(proj.position, seducingDecoy.position) < 20) {
           proj.exploded = true;
           seducingDecoy.remainingSec = 0;
           events.push({
@@ -226,55 +307,124 @@ export function stepProjectiles(params: {
             type: 'explosion_hit',
             position: { ...proj.position },
             magnitude: 0.7,
-            message: 'Torpedo seduced and detonated on acoustic decoy!',
+            message: isSpaceDomain
+              ? 'Torpedo seduced and detonated on holographic ECM decoy!'
+              : 'Torpedo seduced and detonated on acoustic decoy!',
             severity: 'success',
           });
           continue;
         }
       } else if (proj.ownerId === 'player') {
-        const lockedVessel = vessels.find((v) => v.id === proj.targetId && !v.destroyed);
+        let lockedVessel = vessels.find((v) => v.id === proj.targetId && !v.destroyed) ?? null;
+        if (!lockedVessel && proj.seekerActive) {
+          lockedVessel = acquireSeekerTarget(proj, vessels, isSpaceDomain, 3200, 75);
+          if (lockedVessel) {
+            proj.targetId = lockedVessel.id;
+          }
+        }
         if (lockedVessel && (proj.wireIntact || proj.seekerActive)) {
           const distToTarget = horizontalDistanceMeters(proj.position, lockedVessel.position);
           const bearingToTarget = computeBearingDeg(proj.position, lockedVessel.position);
           const coneAngle = Math.abs(shortestAngleDeltaDeg(proj.headingDeg, bearingToTarget));
-          if (proj.wireIntact || (distToTarget < 1900 && coneAngle < 75)) {
+          if (proj.wireIntact || isSpaceDomain || (distToTarget < 2400 && coneAngle < 85)) {
             desiredHeading = bearingToTarget;
-            desiredDepth =
-              lockedVessel.category === 'submarine' ? lockedVessel.depthMeters : 4.5;
+            desiredDepth = isSpaceDomain
+              ? lockedVessel.depthMeters
+              : lockedVessel.category === 'submarine'
+                ? lockedVessel.depthMeters
+                : 4.5;
+            proj.targetDepthMeters = desiredDepth;
           }
         }
       } else if (proj.targetId === 'player') {
         const distToPlayer = horizontalDistanceMeters(proj.position, player.position);
         const bearingToPlayer = computeBearingDeg(proj.position, player.position);
         const coneAngle = Math.abs(shortestAngleDeltaDeg(proj.headingDeg, bearingToPlayer));
-        const lockRange = player.silentRunning ? 980 : 1750;
+        const lockRange = player.cloaked ? 720 : player.silentRunning ? 980 : 1750;
         if (distToPlayer < lockRange && coneAngle < 70) {
           desiredHeading = bearingToPlayer;
           desiredDepth = player.depthMeters;
         }
       }
 
-      // Turn & dive torpedo
-      const turnRate = 28 * dt;
+      const speedMps = proj.speedKnots * KNOTS_TO_WORLD_MPS;
+      const turnRate = (isSpaceDomain ? 62 : 30) * dt;
       const deltaH = shortestAngleDeltaDeg(proj.headingDeg, desiredHeading);
       proj.headingDeg = normalizeHeading(
         proj.headingDeg + Math.sign(deltaH) * Math.min(Math.abs(deltaH), turnRate),
       );
 
-      const depthDiff = desiredDepth - proj.depthMeters;
-      const vertStep = Math.sign(depthDiff) * Math.min(Math.abs(depthDiff), 14 * dt);
-      proj.depthMeters = Math.max(2, proj.depthMeters + vertStep);
-      proj.position.y = -proj.depthMeters;
-      proj.pitchDeg = Math.max(-25, Math.min(25, -depthDiff * 0.9));
+      if (isSpaceDomain) {
+        // True 3D zero-gravity vector pursuit so Quantum Torpedoes hit targets at ANY orbital altitude
+        const locked =
+          proj.ownerId === 'player'
+            ? vessels.find((v) => v.id === proj.targetId && !v.destroyed)
+            : player;
+        const targetY = -desiredDepth;
+        const dy = targetY - proj.position.y;
+        const horizDist = locked
+          ? Math.max(1, horizontalDistanceMeters(proj.position, locked.position))
+          : 120;
+        const pitchRad = Math.atan2(dy, horizDist);
+        proj.pitchDeg = Math.max(-55, Math.min(55, (pitchRad * 180) / Math.PI));
 
-      const rad = (proj.headingDeg * Math.PI) / 180;
-      const speedMps = proj.speedKnots * KNOTS_TO_WORLD_MPS;
-      proj.position.x += Math.sin(rad) * speedMps * dt;
-      proj.position.z -= Math.cos(rad) * speedMps * dt;
+        const rad = (proj.headingDeg * Math.PI) / 180;
+        const horizSpeed = Math.cos(pitchRad) * speedMps;
+        proj.position.x += Math.sin(rad) * horizSpeed * dt;
+        proj.position.z -= Math.cos(rad) * horizSpeed * dt;
+        proj.position.y += Math.sin(pitchRad) * speedMps * dt;
+        proj.depthMeters = -proj.position.y;
+      } else {
+        const depthDiff = desiredDepth - proj.depthMeters;
+        const vertStep = Math.sign(depthDiff) * Math.min(Math.abs(depthDiff), 18 * dt);
+        proj.depthMeters = Math.max(2, proj.depthMeters + vertStep);
+        proj.position.y = -proj.depthMeters;
+        proj.pitchDeg = Math.max(-25, Math.min(25, -depthDiff * 0.9));
+
+        const rad = (proj.headingDeg * Math.PI) / 180;
+        proj.position.x += Math.sin(rad) * speedMps * dt;
+        proj.position.z -= Math.cos(rad) * speedMps * dt;
+      }
     } else {
-      // VLS Sub-Harpoon / Tactical Tomahawk multi-stage trajectory
-      const target = vessels.find((v) => v.id === proj.targetId && !v.destroyed);
-      if (proj.phase === 'underwater_launch') {
+      // VLS Missiles: Naval Sub-Harpoon/Tomahawk vs. Space Hyper-Dart/Nova-9
+      let target = vessels.find((v) => v.id === proj.targetId && !v.destroyed) ?? null;
+      if (!target && proj.seekerActive) {
+        target = acquireSeekerTarget(proj, vessels, isSpaceDomain, 5500, 80);
+        if (target) {
+          proj.targetId = target.id;
+        }
+      }
+
+      if (isSpaceDomain) {
+        // Space VLS Missile: Full 3D hypersonic orbital homing directly into target starship hull!
+        const missileMps = proj.weaponType === 'tomahawk_strike' ? 168 : 190;
+        let pitchRad = 0;
+
+        if (target) {
+          const bearing = computeBearingDeg(proj.position, target.position);
+          const deltaH = shortestAngleDeltaDeg(proj.headingDeg, bearing);
+          const turnRate = 95 * dt;
+          proj.headingDeg = normalizeHeading(
+            proj.headingDeg + Math.sign(deltaH) * Math.min(Math.abs(deltaH), turnRate),
+          );
+
+          const horizDist = Math.max(1, horizontalDistanceMeters(proj.position, target.position));
+          const targetY = -target.depthMeters;
+          const dy = targetY - proj.position.y;
+          pitchRad = Math.atan2(dy, horizDist);
+          if (horizDist < 260) {
+            proj.phase = 'terminal_dive';
+          }
+        }
+
+        proj.pitchDeg = Math.max(-65, Math.min(65, (pitchRad * 180) / Math.PI));
+        const rad = (proj.headingDeg * Math.PI) / 180;
+        const horizSpeed = Math.cos(pitchRad) * missileMps;
+        proj.position.x += Math.sin(rad) * horizSpeed * dt;
+        proj.position.z -= Math.cos(rad) * horizSpeed * dt;
+        proj.position.y += Math.sin(pitchRad) * missileMps * dt;
+        proj.depthMeters = -proj.position.y;
+      } else if (proj.phase === 'underwater_launch') {
         proj.position.y += 26 * dt;
         proj.depthMeters = Math.max(0, -proj.position.y);
         proj.pitchDeg = 84;
@@ -296,6 +446,13 @@ export function stepProjectiles(params: {
       } else if (proj.phase === 'broach_climb') {
         proj.position.y += 32 * dt;
         proj.pitchDeg = 35;
+        if (target && target.depthMeters < 10) {
+          const bearing = computeBearingDeg(proj.position, target.position);
+          const deltaH = shortestAngleDeltaDeg(proj.headingDeg, bearing);
+          proj.headingDeg = normalizeHeading(
+            proj.headingDeg + Math.sign(deltaH) * Math.min(Math.abs(deltaH), 55 * dt),
+          );
+        }
         const rad = (proj.headingDeg * Math.PI) / 180;
         proj.position.x += Math.sin(rad) * 65 * dt;
         proj.position.z -= Math.cos(rad) * 65 * dt;
@@ -303,12 +460,12 @@ export function stepProjectiles(params: {
           proj.phase = 'sea_skim';
         }
       } else {
-        // Sea-skimming cruise & terminal dive
+        // Naval sea-skimming cruise & terminal dive
         if (target && target.depthMeters < 10) {
           const bearing = computeBearingDeg(proj.position, target.position);
           const deltaH = shortestAngleDeltaDeg(proj.headingDeg, bearing);
           proj.headingDeg = normalizeHeading(
-            proj.headingDeg + Math.sign(deltaH) * Math.min(Math.abs(deltaH), 48 * dt),
+            proj.headingDeg + Math.sign(deltaH) * Math.min(Math.abs(deltaH), 60 * dt),
           );
           const dist = horizontalDistanceMeters(proj.position, target.position);
           if (dist < 240) {
@@ -327,18 +484,23 @@ export function stepProjectiles(params: {
       }
     }
 
-    // Impact detection once armed
+    // Impact detection once armed (swept 3D segment check prevents tunneling)
     if (proj.armingDelaySec > 0) continue;
 
     if (proj.ownerId === 'player') {
       for (const v of vessels) {
         if (v.destroyed) continue;
         const bp = VESSEL_BLUEPRINTS[v.blueprintId];
-        const hitRadius = Math.max(16, bp.lengthMeters * 0.42);
-        const horizDist = horizontalDistanceMeters(proj.position, v.position);
-        const vertDist = Math.abs(proj.position.y - -v.depthMeters);
-        if (horizDist <= hitRadius && vertDist <= 22) {
+        const vCenter: Vec3 = { x: v.position.x, y: -v.depthMeters, z: v.position.z };
+        const closest = closestPointOnSegment(prevPos, proj.position, vCenter);
+        const hitRadius = Math.max(isSpaceDomain ? 24 : 18, bp.lengthMeters * 0.45);
+        const horizDist = Math.hypot(closest.x - vCenter.x, closest.z - vCenter.z);
+        const vertDist = Math.abs(closest.y - vCenter.y);
+        const vertTolerance = isSpaceDomain ? 28 : 22;
+
+        if (horizDist <= hitRadius && vertDist <= vertTolerance) {
           proj.exploded = true;
+          proj.position = { ...closest };
           v.hull = Math.max(0, v.hull - proj.damage);
           v.detected = true;
           v.classified = true;
@@ -352,9 +514,11 @@ export function stepProjectiles(params: {
               id: `ev-sunk-${elapsedSec}-${v.id}`,
               timestamp: elapsedSec,
               type: 'vessel_sunk',
-              position: { ...v.position },
+              position: { ...vCenter },
               magnitude: bp.category === 'carrier' ? 2.1 : 1.5,
-              message: `${v.name} (${v.hullNumber}) hull broken — sinking! (+${bp.bountyCredits} CR)`,
+              message: isSpaceDomain
+                ? `${v.name} (${v.hullNumber}) reactor core breached — hulk neutralized! (+${bp.bountyCredits} CR)`
+                : `${v.name} (${v.hullNumber}) hull broken — sinking! (+${bp.bountyCredits} CR)`,
               severity: 'success',
             });
           } else {
@@ -362,7 +526,7 @@ export function stepProjectiles(params: {
               id: `ev-hit-${elapsedSec}-${proj.id}`,
               timestamp: elapsedSec,
               type: 'explosion_hit',
-              position: { ...proj.position },
+              position: { ...closest },
               magnitude: 1.15,
               message: `Direct hit on ${v.classified ? v.name : 'Contact'}!`,
               severity: 'info',
@@ -372,11 +536,14 @@ export function stepProjectiles(params: {
         }
       }
     } else {
-      // Enemy torpedo vs Player submarine
-      const horizDist = horizontalDistanceMeters(proj.position, player.position);
-      const vertDist = Math.abs(proj.position.y - -player.depthMeters);
-      if (horizDist <= 20 && vertDist <= 14) {
+      // Enemy torpedo vs Player submarine / stealth cruiser
+      const pCenter: Vec3 = { x: player.position.x, y: -player.depthMeters, z: player.position.z };
+      const closest = closestPointOnSegment(prevPos, proj.position, pCenter);
+      const horizDist = Math.hypot(closest.x - pCenter.x, closest.z - pCenter.z);
+      const vertDist = Math.abs(closest.y - pCenter.y);
+      if (horizDist <= 20 && vertDist <= 16) {
         proj.exploded = true;
+        proj.position = { ...closest };
         if (!invulnerablePlayer) {
           player.hullIntegrity = Math.max(0, player.hullIntegrity - proj.damage);
         }
@@ -384,9 +551,11 @@ export function stepProjectiles(params: {
           id: `ev-player-hit-${elapsedSec}-${proj.id}`,
           timestamp: elapsedSec,
           type: 'explosion_hit',
-          position: { ...player.position, y: -player.depthMeters },
+          position: { ...pCenter },
           magnitude: 1.35,
-          message: 'TORPEDO IMPACT ON HULL! Emergency damage control engaged!',
+          message: isSpaceDomain
+            ? 'QUANTUM TORPEDO IMPACT ON HULL! Emergency damage control engaged!'
+            : 'TORPEDO IMPACT ON HULL! Emergency damage control engaged!',
           severity: 'critical',
         });
       }

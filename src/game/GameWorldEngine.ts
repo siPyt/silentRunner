@@ -223,9 +223,17 @@ export class GameWorldEngine {
     const pool = this.state.domain === 'space' ? SOLAR_WAR_MISSIONS : WW3_MISSIONS;
     const mission = pool.find((m) => m.id === missionId) ?? pool[0]!;
     let targetTotal = 0;
+    let spawnIdx = 0;
     for (const sp of mission.spawns) {
       const bp = VESSEL_BLUEPRINTS[sp.blueprintId];
       if (sp.isMissionTarget) targetTotal++;
+      const spawnDepth =
+        this.state.domain === 'space'
+          ? bp.defaultDepthMeters > 0
+            ? bp.defaultDepthMeters
+            : 28 + (spawnIdx % 4) * 18
+          : bp.defaultDepthMeters;
+      spawnIdx++;
       this.state.vessels.push({
         id: `vessel-${vesselSeq++}`,
         blueprintId: sp.blueprintId,
@@ -233,12 +241,12 @@ export class GameWorldEngine {
         hullNumber: sp.hullNumber,
         category: bp.category,
         faction: 'hostile',
-        position: { x: sp.offsetX, y: -bp.defaultDepthMeters, z: sp.offsetZ },
+        position: { x: sp.offsetX, y: -spawnDepth, z: sp.offsetZ },
         headingDeg: sp.headingDeg,
         targetHeadingDeg: sp.headingDeg,
         speedKnots: bp.cruiseSpeedKnots,
-        depthMeters: bp.defaultDepthMeters,
-        targetDepthMeters: bp.defaultDepthMeters,
+        depthMeters: spawnDepth,
+        targetDepthMeters: spawnDepth,
         pitchDeg: 0,
         rollDeg: 0,
         hull: bp.maxHull,
@@ -557,14 +565,41 @@ export class GameWorldEngine {
     return true;
   }
 
+  private resolveActiveOrNearestTarget(): WorldVessel | null {
+    const selected = this.state.vessels.find(
+      (v) => v.id === this.state.selectedTargetId && !v.destroyed,
+    );
+    if (selected) return selected;
+
+    // Auto-acquire detected live contact aligned closest to player bow + range
+    let best: WorldVessel | null = null;
+    let bestScore = Infinity;
+    for (const v of this.state.vessels) {
+      if (v.destroyed || !v.detected) continue;
+      const d = horizontalDistanceMeters(this.state.player.position, v.position);
+      const brg = computeBearingDeg(this.state.player.position, v.position);
+      const dAngle = Math.abs((((brg - this.state.player.headingDeg + 540) % 360) - 180));
+      const score = d + dAngle * 22;
+      if (score < bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    if (best) {
+      this.state.selectedTargetId = best.id;
+    }
+    return best;
+  }
+
   fireTorpedo(): ActiveProjectile | null {
-    const target =
-      this.state.vessels.find((v) => v.id === this.state.selectedTargetId && !v.destroyed) ?? null;
+    const isSpace = this.state.domain === 'space';
+    const target = this.resolveActiveOrNearestTarget();
     const proj = spawnPlayerTorpedo(
       this.state.player,
       target,
       this.state.sandbox.infiniteAmmo,
       this.subStats.reloadSeconds,
+      isSpace,
     );
     if (!proj) return null;
 
@@ -573,7 +608,9 @@ export class GameWorldEngine {
     this.pushEvent({
       type: 'torpedo_launch',
       position: { ...proj.position },
-      message: `Tube fired! Mk-48 ADCAP wire-guided torpedo running toward ${target?.classified ? target.name : `BRG ${Math.round(proj.commandedHeadingDeg)}°`}.`,
+      message: isSpace
+        ? `Tube fired! Quantum Phase-Torpedo locked onto ${target?.classified ? target.name : `BRG ${Math.round(proj.commandedHeadingDeg)}°`}.`
+        : `Tube fired! Mk-48 ADCAP wire-guided torpedo running toward ${target?.classified ? target.name : `BRG ${Math.round(proj.commandedHeadingDeg)}°`}.`,
       severity: 'info',
     });
     return proj;
@@ -583,14 +620,14 @@ export class GameWorldEngine {
     projectile: ActiveProjectile | null;
     reason?: string;
   } {
-    const target =
-      this.state.vessels.find((v) => v.id === this.state.selectedTargetId && !v.destroyed) ?? null;
+    const isSpace = this.state.domain === 'space';
+    const target = this.resolveActiveOrNearestTarget();
     const res = spawnPlayerVlsMissile(
       this.state.player,
       weaponType,
       target,
       this.state.sandbox.infiniteAmmo,
-      this.state.domain === 'space',
+      isSpace,
     );
     if (res.projectile) {
       this.state.projectiles.push(res.projectile);
@@ -598,8 +635,11 @@ export class GameWorldEngine {
       this.pushEvent({
         type: 'missile_launch',
         position: { ...res.projectile.position },
-        message:
-          weaponType === 'tomahawk_strike'
+        message: isSpace
+          ? weaponType === 'tomahawk_strike'
+            ? 'VLS bay launched Nova-9 Antimatter Cruise Missile!'
+            : 'VLS bay launched Hyper-Dart Hypersonic ASM!'
+          : weaponType === 'tomahawk_strike'
             ? 'VLS cell launched BGM-109 Maritime Strike Tomahawk!'
             : 'VLS capsule launched UGM-84 Sub-Harpoon!',
         severity: 'info',
@@ -702,6 +742,7 @@ export class GameWorldEngine {
       projectiles: this.state.projectiles,
       thermoclineDepthMeters: this.state.thermoclineDepthMeters,
       aiAggression: this.state.sandbox.aiAggression,
+      isSpaceDomain: this.state.domain === 'space',
       elapsedSec: this.state.elapsedSec,
       dt,
     });
@@ -720,6 +761,7 @@ export class GameWorldEngine {
       vessels: this.state.vessels,
       decoys: this.state.decoys,
       invulnerablePlayer: this.state.sandbox.invulnerable,
+      isSpaceDomain: this.state.domain === 'space',
       elapsedSec: this.state.elapsedSec,
       dt,
     });

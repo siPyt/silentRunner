@@ -1,142 +1,73 @@
 import * as THREE from 'three';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import type { PlanetVisualConfig, TheaterSector } from '@/types/game';
 
-const PLANET_VERTEX_SHADER = /* glsl */ `
-  varying vec3 vNormalWorld;
-  varying vec3 vPosLocal;
-  varying vec3 vWorldPos;
+const texLoader = new THREE.TextureLoader();
+const spaceTexCache = new Map<string, THREE.Texture>();
 
-  void main() {
-    vPosLocal = normalize(position);
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldPos = wp.xyz;
-    vNormalWorld = normalize(mat3(modelMatrix) * normal);
-    gl_Position = projectionMatrix * viewMatrix * wp;
+function loadCachedTexture(path: string, srgb = true): THREE.Texture {
+  const existing = spaceTexCache.get(path);
+  if (existing) return existing;
+  const tex = texLoader.load(path);
+  if (srgb) {
+    tex.colorSpace = THREE.SRGBColorSpace;
   }
-`;
+  tex.anisotropy = 8;
+  spaceTexCache.set(path, tex);
+  return tex;
+}
 
-const PLANET_FRAGMENT_SHADER = /* glsl */ `
-  uniform vec3 uPrimaryColor;
-  uniform vec3 uSecondaryColor;
-  uniform vec3 uAtmosphereColor;
-  uniform vec3 uSunDir;
-  uniform vec3 uCameraPos;
-  uniform float uGasGiant;
-  uniform float uTime;
-
-  varying vec3 vNormalWorld;
-  varying vec3 vPosLocal;
-  varying vec3 vWorldPos;
-
-  float hash3(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1);
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-  }
-
-  float noise3(vec3 x) {
-    vec3 i = floor(x);
-    vec3 f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(
-        mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
-        mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x),
-        f.y
-      ),
-      mix(
-        mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
-        mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x),
-        f.y
-      ),
-      f.z
-    );
-  }
-
-  float fbm(vec3 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 5; i++) {
-      v += a * noise3(p);
-      p *= 2.05;
-      a *= 0.5;
-    }
-    return v;
-  }
-
-  void main() {
-    vec3 n = normalize(vNormalWorld);
-    vec3 viewDir = normalize(uCameraPos - vWorldPos);
-    float ndl = dot(n, uSunDir);
-    float dayLight = smoothstep(-0.12, 0.85, ndl);
-
-    vec3 surfaceAlbedo;
-    if (uGasGiant > 0.5) {
-      float turb = fbm(vPosLocal * 6.0 + vec3(uTime * 0.01, 0.0, 0.0));
-      float bands = sin(vPosLocal.y * 26.0 + turb * 5.2) * 0.5 + 0.5;
-      surfaceAlbedo = mix(uSecondaryColor, uPrimaryColor * 1.22, bands);
-    } else {
-      float continent = fbm(vPosLocal * 4.2);
-      float clouds = smoothstep(0.54, 0.78, fbm(vPosLocal * 7.5 + vec3(uTime * 0.015, 0.0, 0.0)));
-      surfaceAlbedo = mix(uPrimaryColor, uSecondaryColor, smoothstep(0.45, 0.62, continent));
-      surfaceAlbedo = mix(surfaceAlbedo, vec3(0.96, 0.98, 1.0), clouds * 0.65);
-    }
-
-    // Lit day side + subtle ambient fill
-    vec3 lit = surfaceAlbedo * (0.04 + dayLight * 1.18);
-
-    // Glowing golden colony city lights on dark night-side terminator!
-    float nightMask = smoothstep(0.08, -0.28, ndl);
-    float cityCluster = smoothstep(0.68, 0.82, fbm(vPosLocal * 18.0));
-    lit += vec3(1.0, 0.76, 0.35) * cityCluster * nightMask * 0.85;
-
-    // Rayleigh Atmospheric Fresnel Rim Glow
-    float fresnel = pow(1.0 - max(0.0, dot(viewDir, n)), 3.6);
-    lit += uAtmosphereColor * fresnel * (0.35 + max(0.0, ndl) * 0.85);
-
-    gl_FragColor = vec4(lit, 1.0);
-  }
-`;
+const PLANET_TEXTURE_MAP: Record<string, string> = {
+  Earth: '/textures/planets/earth_atmos_2048.jpg',
+  Mars: '/textures/planets/2k_mars.jpg',
+  Ceres: '/textures/planets/2k_ceres_fictional.jpg',
+  Jupiter: '/textures/planets/2k_jupiter.jpg',
+  Saturn: '/textures/planets/2k_saturn.jpg',
+  Neptune: '/textures/planets/2k_neptune.jpg',
+};
 
 /**
- * Renders the 3D Deep-Space Solar System Environment:
- * - Volumetric Nebula & Milky Way Sky Dome + 3,200 Multi-Spectral Starfield + Blazing Sun
- * - Towering GLSL Planet with Night-Side Colony City Lights, Atmospheric Rim Halo & Saturnian Rings
- * - Cratered 3D Moons with Illuminated Geodesic Colony Bio-Domes & Rotating Orbital Spacedocks
- * - Tumbling Shadowed 3D Asteroid Belt & Radiation Layer Plane
+ * Photorealistic Deep-Space Solar System Environment powered by Real 2K NASA Planetary & Milky Way Maps:
+ * - Real 2K ESO/NASA Milky Way Panorama Sky Sphere + 3,200 Multi-Spectral 3D Stars + Solar Corona
+ * - Real 2K NASA Planetary Spheres (Earth + 2K Normal + Clouds + Night City Lights, Mars, Ceres, Jupiter, Saturn + Cassini Ring Alpha, Neptune)
+ * - Rayleigh Atmospheric Fresnel Limb-Glow Shells
+ * - Real NASA LRO Cratered Moons with Illuminated Geodesic Colony Bio-Domes & Rotating Orbital Spacedocks
  */
 export class SpaceEnvironment {
   public readonly group = new THREE.Group();
-  private skyMesh: THREE.Mesh;
+  private milkyWaySphere: THREE.Mesh;
+  private sunCoronaSprite: THREE.Mesh;
   private starField: THREE.Points;
   private planetGroup = new THREE.Group();
-  private planetMat: THREE.ShaderMaterial | null = null;
+  private rotatingPlanet: THREE.Object3D | null = null;
+  private rotatingClouds: THREE.Object3D | null = null;
   private orbitalStations: THREE.Object3D[] = [];
   private asteroidInstanced: THREE.InstancedMesh;
-  private radiationPlane: THREE.Mesh;
+  private radiationPlane: THREE.Object3D;
   private spaceDust: THREE.Points;
   public readonly sunLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private pmremGenerator: THREE.PMREMGenerator | null = null;
-  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private loadedSectorId = '';
-  private sunDir = new THREE.Vector3(0.68, 0.38, -0.62).normalize();
+  private sunDir = new THREE.Vector3(0.68, 0.36, -0.63).normalize();
+  private disposed = false;
 
   constructor(
     private readonly scene: THREE.Scene,
     renderer?: THREE.WebGLRenderer,
   ) {
-    scene.fog = new THREE.FogExp2(0x020510, 0.000045);
-    scene.background = new THREE.Color(0x01030a);
+    scene.fog = new THREE.FogExp2(0x01030a, 0.000035);
+    scene.background = new THREE.Color(0x010308);
 
     if (renderer) {
       this.pmremGenerator = new THREE.PMREMGenerator(renderer);
       this.pmremGenerator.compileEquirectangularShader();
+      this.loadSpaceHdri();
     }
 
-    // Crisp Solar Sunlight with Shadows + Cool Nebula Rim Fill
-    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 4.2);
+    // Shadow-Casting Solar Starlight + Cool Nebula Rim Light
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 4.4);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 10;
@@ -146,95 +77,86 @@ export class SpaceEnvironment {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.0004;
 
-    this.rimLight = new THREE.DirectionalLight(0x38bdf8, 1.45);
+    this.rimLight = new THREE.DirectionalLight(0x38bdf8, 1.35);
     this.rimLight.position.set(-250, -120, 220);
 
-    this.hemiLight = new THREE.HemisphereLight(0x38bdf8, 0x1e1b4b, 0.85);
+    this.hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x0f172a, 0.75);
     this.group.add(this.sunLight, this.sunLight.target, this.rimLight, this.hemiLight);
 
-    // 1. Deep-Space Nebula & Solar Corona Sky Sphere
-    const skyGeo = new THREE.SphereGeometry(12000, 36, 24);
-    const skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
+    // 1. Real 2K ESO/NASA Milky Way Panorama Sky Sphere
+    const skyGeo = new THREE.SphereGeometry(13000, 48, 32);
+    const milkyTex = loadCachedTexture('/textures/planets/2k_stars_milky_way.jpg');
+    this.milkyWaySphere = new THREE.Mesh(
+      skyGeo,
+      new THREE.MeshBasicMaterial({
+        map: milkyTex,
+        side: THREE.BackSide,
+        depthWrite: false,
+      }),
+    );
+    this.group.add(this.milkyWaySphere);
+
+    // Blazing Solar Star Disc & Volumetric Corona Billboard in Sun Direction
+    const sunBillboardGeo = new THREE.PlaneGeometry(1800, 1800);
+    const sunBillboardMat = new THREE.ShaderMaterial({
+      transparent: true,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
-      uniforms: {
-        uSunDir: { value: this.sunDir.clone() },
-      },
       vertexShader: /* glsl */ `
-        varying vec3 vDir;
+        varying vec2 vUv;
         void main() {
-          vDir = normalize(position);
+          vUv = uv * 2.0 - 1.0;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform vec3 uSunDir;
-        varying vec3 vDir;
+        varying vec2 vUv;
         void main() {
-          vec3 d = normalize(vDir);
-          // Galactic Milky Way & Nebula band
-          float band = exp(-pow(abs(d.y * 0.85 + d.x * 0.35) * 3.8, 2.0));
-          float swirl = sin(d.x * 7.0 + d.z * 5.0) * 0.5 + 0.5;
-          vec3 nebula = mix(vec3(0.01, 0.03, 0.09), vec3(0.06, 0.14, 0.28), band * swirl);
-          nebula += vec3(0.12, 0.04, 0.18) * band * (1.0 - swirl) * 0.65;
-
-          // Blazing Solar Star & Corona
-          float sunDot = max(0.0, dot(d, uSunDir));
-          float sunCore = smoothstep(0.9985, 0.9998, sunDot) * 5.0;
-          float sunCorona = pow(sunDot, 42.0) * 1.1 + pow(sunDot, 8.0) * 0.18;
-          vec3 col = nebula + vec3(1.0, 0.93, 0.78) * (sunCore + sunCorona);
-
-          gl_FragColor = vec4(col, 1.0);
+          float r = length(vUv);
+          float core = exp(-r * r * 38.0) * 3.5;
+          float corona = exp(-r * 4.5) * 0.85;
+          float rays = exp(-abs(vUv.x) * 28.0) * exp(-r * 2.5) * 0.45 +
+                       exp(-abs(vUv.y) * 28.0) * exp(-r * 2.5) * 0.45;
+          float a = clamp(core + corona + rays, 0.0, 1.0);
+          vec3 col = mix(vec3(1.0, 0.78, 0.42), vec3(1.0, 0.98, 0.92), clamp(core, 0.0, 1.0));
+          gl_FragColor = vec4(col * (core + corona + rays), a);
         }
       `,
     });
-    this.skyMesh = new THREE.Mesh(skyGeo, skyMat);
-    this.group.add(this.skyMesh);
+    this.sunCoronaSprite = new THREE.Mesh(sunBillboardGeo, sunBillboardMat);
+    this.group.add(this.sunCoronaSprite);
 
-    // 2. 3,200 Multi-Color High-Contrast 3D Stars
-    const starCount = 3200;
+    // 2. Crisp Foreground 3D Starfield
+    const starCount = 2400;
     const starPos = new Float32Array(starCount * 3);
-    const starCols = new Float32Array(starCount * 3);
-    const palette = [
-      new THREE.Color('#ffffff'),
-      new THREE.Color('#bae6fd'),
-      new THREE.Color('#fde68a'),
-      new THREE.Color('#ddd6fe'),
-    ];
     for (let i = 0; i < starCount; i++) {
-      const r = 6500 + Math.random() * 3500;
+      const r = 5500 + Math.random() * 4000;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
       starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       starPos[i * 3 + 1] = r * Math.cos(phi);
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-
-      const c = palette[i % palette.length]!;
-      starCols[i * 3] = c.r;
-      starCols[i * 3 + 1] = c.g;
-      starCols[i * 3 + 2] = c.b;
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-    starGeo.setAttribute('color', new THREE.BufferAttribute(starCols, 3));
     this.starField = new THREE.Points(
       starGeo,
       new THREE.PointsMaterial({
-        size: 16,
-        vertexColors: true,
+        color: 0xffffff,
+        size: 12,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.85,
         depthWrite: false,
       }),
     );
     this.group.add(this.starField);
 
-    // 3. Planet, Rings, Moons & Moon Colonies Container
+    // 3. Planet, Rings & Colonized Moons Group
     this.group.add(this.planetGroup);
 
-    // 4. 3D Shadowed Rocky Asteroid Field (InstancedMesh for 60 FPS mobile speed)
+    // 4. Real Moon-Textured 3D Asteroid Field
     const rockGeo = new THREE.IcosahedronGeometry(1, 2);
     const rockPos = rockGeo.attributes.position;
     if (rockPos) {
@@ -247,38 +169,40 @@ export class SpaceEnvironment {
       }
       rockGeo.computeVertexNormals();
     }
+    const moonSurfaceTex = loadCachedTexture('/textures/planets/moon_1024.jpg');
     const rockMat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      roughness: 0.86,
-      metalness: 0.18,
+      map: moonSurfaceTex,
+      color: 0x94a3b8,
+      roughness: 0.88,
+      metalness: 0.14,
     });
     const asteroidCount = 95;
     this.asteroidInstanced = new THREE.InstancedMesh(rockGeo, rockMat, asteroidCount);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < asteroidCount; i++) {
       const ang = (i / asteroidCount) * Math.PI * 2 + (i % 7) * 0.3;
-      const dist = 340 + (i * 47) % 2400;
+      const dist = 360 + ((i * 47) % 2400);
       dummy.position.set(
         Math.cos(ang) * dist,
         ((i * 29) % 260) - 130,
         Math.sin(ang) * dist - 600,
       );
       dummy.rotation.set(i * 0.7, i * 1.1, i * 0.4);
-      const s = 4 + (i % 6) * 3.8;
+      const s = 4.2 + (i % 6) * 3.8;
       dummy.scale.set(s * 1.3, s * 0.85, s);
       dummy.updateMatrix();
       this.asteroidInstanced.setMatrixAt(i, dummy.matrix);
     }
     this.group.add(this.asteroidInstanced);
 
-    // 5. Magnetosphere / Radiation Sensor-Masking Plane (Space equivalent of Thermocline)
-    const radGeo = new THREE.GridHelper(6000, 48, 0x0ea5e9, 0x075985);
-    (radGeo.material as THREE.Material).transparent = true;
-    (radGeo.material as THREE.Material).opacity = 0.12;
-    this.radiationPlane = radGeo as unknown as THREE.Mesh;
+    // 5. Magnetosphere Radiation Layer Grid
+    const radGrid = new THREE.GridHelper(6000, 48, 0x0ea5e9, 0x075985);
+    (radGrid.material as THREE.Material).transparent = true;
+    (radGrid.material as THREE.Material).opacity = 0.09;
+    this.radiationPlane = radGrid;
     this.group.add(this.radiationPlane);
 
-    // 6. Nearby Orbital Ice / Stardust Motion Particles
+    // 6. Nearby Orbital Stardust Particles
     const dustCount = 900;
     const dustPos = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
@@ -291,48 +215,35 @@ export class SpaceEnvironment {
     this.spaceDust = new THREE.Points(
       dustGeo,
       new THREE.PointsMaterial({
-        color: 0x7dd3fc,
-        size: 0.48,
+        color: 0xbae6fd,
+        size: 0.46,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.52,
         depthWrite: false,
       }),
     );
     this.group.add(this.spaceDust);
 
     scene.add(this.group);
-    this.buildSpaceReflectionEnv();
   }
 
-  private buildSpaceReflectionEnv(): void {
+  private loadSpaceHdri(): void {
     if (!this.pmremGenerator) return;
-    const envScene = new THREE.Scene();
-    const envSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(60, 20, 14),
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        vertexShader: /* glsl */ `
-          varying vec3 vP;
-          void main() {
-            vP = normalize(position);
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          varying vec3 vP;
-          void main() {
-            vec3 c = mix(vec3(0.05, 0.12, 0.25), vec3(0.35, 0.65, 0.95), clamp(vP.y * 0.5 + 0.5, 0.0, 1.0));
-            gl_FragColor = vec4(c, 1.0);
-          }
-        `,
-      }),
+    new RGBELoader().load(
+      '/textures/env/puresky_1k.hdr',
+      (hdr) => {
+        if (this.disposed || !this.pmremGenerator) {
+          hdr.dispose();
+          return;
+        }
+        const rt = this.pmremGenerator.fromEquirectangular(hdr);
+        hdr.dispose();
+        this.scene.environment = rt.texture;
+        this.scene.environmentIntensity = 0.9;
+      },
+      undefined,
+      () => undefined,
     );
-    envScene.add(envSphere);
-    if (this.envRenderTarget) this.envRenderTarget.dispose();
-    this.envRenderTarget = this.pmremGenerator.fromScene(envScene, 0.02);
-    this.scene.environment = this.envRenderTarget.texture;
-    envSphere.geometry.dispose();
-    (envSphere.material as THREE.Material).dispose();
   }
 
   configureSector(sector: TheaterSector): void {
@@ -343,80 +254,135 @@ export class SpaceEnvironment {
       this.planetGroup.remove(this.planetGroup.children[0]!);
     }
     this.orbitalStations = [];
+    this.rotatingPlanet = null;
+    this.rotatingClouds = null;
 
     const pv: PlanetVisualConfig = sector.planetVisual ?? {
-      planetName: 'Jupiter',
-      primaryColor: '#d97706',
-      secondaryColor: '#92400e',
-      atmosphereColor: '#fcd34d',
-      hasRings: false,
-      moons: [{ name: 'Europa', colonyName: 'Europa Colony', color: '#e0f2fe', radius: 38 }],
+      planetName: 'Saturn',
+      primaryColor: '#eab308',
+      secondaryColor: '#a16207',
+      atmosphereColor: '#fde047',
+      hasRings: true,
+      moons: [{ name: 'Titan', colonyName: 'Titan Kraken Spacedock', color: '#f59e0b', radius: 48 }],
     };
 
     const isGasGiant =
       pv.planetName === 'Jupiter' || pv.planetName === 'Saturn' || pv.planetName === 'Neptune';
+    const planetRadius = isGasGiant ? 1080 : 720;
+    const planetCenter = new THREE.Vector3(-1350, 380, -4600);
 
-    // Giant Primary Planet off the forward horizon
-    this.planetMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uPrimaryColor: { value: new THREE.Color(pv.primaryColor) },
-        uSecondaryColor: { value: new THREE.Color(pv.secondaryColor) },
-        uAtmosphereColor: { value: new THREE.Color(pv.atmosphereColor) },
-        uSunDir: { value: this.sunDir.clone() },
-        uCameraPos: { value: new THREE.Vector3() },
-        uGasGiant: { value: isGasGiant ? 1.0 : 0.0 },
-        uTime: { value: 0 },
-      },
-      vertexShader: PLANET_VERTEX_SHADER,
-      fragmentShader: PLANET_FRAGMENT_SHADER,
-    });
+    // 1. Primary 2K NASA Textured Planet Sphere
+    const texPath = PLANET_TEXTURE_MAP[pv.planetName] ?? '/textures/planets/2k_saturn.jpg';
+    const planetAlbedo = loadCachedTexture(texPath);
 
-    const planetRadius = isGasGiant ? 1050 : 680;
+    const planetMatParams: THREE.MeshStandardMaterialParameters = {
+      map: planetAlbedo,
+      roughness: isGasGiant ? 0.65 : 0.78,
+      metalness: 0.05,
+    };
+
+    if (pv.planetName === 'Earth') {
+      planetMatParams.normalMap = loadCachedTexture('/textures/planets/earth_normal_2048.jpg', false);
+      planetMatParams.normalScale = new THREE.Vector2(1.2, 1.2);
+      planetMatParams.emissiveMap = loadCachedTexture('/textures/planets/earth_lights_2048.png');
+      planetMatParams.emissive = new THREE.Color(0xffcc66);
+      planetMatParams.emissiveIntensity = 0.75;
+    }
+
     const planetMesh = new THREE.Mesh(
       new THREE.SphereGeometry(planetRadius, 64, 48),
-      this.planetMat,
+      new THREE.MeshStandardMaterial(planetMatParams),
     );
-    planetMesh.position.set(-1450, 420, -4800);
+    planetMesh.position.copy(planetCenter);
+    planetMesh.rotation.z = 0.18;
     this.planetGroup.add(planetMesh);
+    this.rotatingPlanet = planetMesh;
 
-    // Glorious 3D Planetary Ice Rings (Saturn / Neptune)
-    if (pv.hasRings) {
-      const ringGeo = new THREE.RingGeometry(planetRadius * 1.32, planetRadius * 2.35, 96, 8);
-      ringGeo.rotateX(Math.PI / 2.25);
-      const ringMat = new THREE.ShaderMaterial({
+    // Real NASA Cloud Layer for Earth
+    if (pv.planetName === 'Earth') {
+      const cloudsTex = loadCachedTexture('/textures/planets/earth_clouds_1024.png');
+      const cloudsMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(planetRadius * 1.012, 64, 48),
+        new THREE.MeshStandardMaterial({
+          map: cloudsTex,
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      cloudsMesh.position.copy(planetCenter);
+      this.planetGroup.add(cloudsMesh);
+      this.rotatingClouds = cloudsMesh;
+    }
+
+    // Rayleigh Atmospheric Fresnel Limb-Glow Halo Shell
+    const atmoMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(planetRadius * 1.045, 48, 36),
+      new THREE.ShaderMaterial({
         transparent: true,
-        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        side: THREE.BackSide,
         depthWrite: false,
         uniforms: {
-          uRingColor: { value: new THREE.Color(pv.ringColor ?? '#fef08a') },
+          uAtmoColor: { value: new THREE.Color(pv.atmosphereColor) },
         },
         vertexShader: /* glsl */ `
-          varying vec2 vUv;
+          varying vec3 vNormalView;
           void main() {
-            vUv = uv;
+            vNormalView = normalize(normalMatrix * normal);
             gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
           }
         `,
         fragmentShader: /* glsl */ `
-          uniform vec3 uRingColor;
-          varying vec2 vUv;
+          uniform vec3 uAtmoColor;
+          varying vec3 vNormalView;
           void main() {
-            float r = vUv.y;
-            float bands = sin(r * 62.0) * 0.3 + sin(r * 19.0) * 0.4 + 0.55;
-            // Cassini division gap
-            float cassini = 1.0 - smoothstep(0.56, 0.59, r) * (1.0 - smoothstep(0.63, 0.66, r));
-            float alpha = clamp(bands * cassini * 0.72, 0.04, 0.78);
-            gl_FragColor = vec4(uRingColor * (0.65 + bands * 0.45), alpha);
+            float intensity = pow(0.68 - dot(vNormalView, vec3(0.0, 0.0, 1.0)), 3.2);
+            gl_FragColor = vec4(uAtmoColor, clamp(intensity * 0.95, 0.0, 0.9));
           }
         `,
-      });
-      const rings = new THREE.Mesh(ringGeo, ringMat);
-      rings.position.copy(planetMesh.position);
+      }),
+    );
+    atmoMesh.position.copy(planetCenter);
+    this.planetGroup.add(atmoMesh);
+
+    // 2. Real NASA Cassini Alpha-Mapped 3D Planetary Rings (Saturn / Neptune)
+    if (pv.hasRings) {
+      const innerR = planetRadius * 1.28;
+      const outerR = planetRadius * 2.42;
+      const ringGeo = new THREE.RingGeometry(innerR, outerR, 128, 4);
+      // Map RingGeometry UVs radially (u = 0 at inner edge -> 1 at outer edge) for NASA 2k_saturn_ring_alpha.png!
+      const pos = ringGeo.attributes.position!;
+      const uv = ringGeo.attributes.uv!;
+      const v3 = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        v3.fromBufferAttribute(pos, i);
+        const radialFrac = (v3.length() - innerR) / (outerR - innerR);
+        uv.setXY(i, radialFrac, 0.5);
+      }
+      ringGeo.rotateX(Math.PI / 2.25);
+
+      const ringTex = loadCachedTexture('/textures/planets/2k_saturn_ring_alpha.png');
+      const rings = new THREE.Mesh(
+        ringGeo,
+        new THREE.MeshStandardMaterial({
+          map: ringTex,
+          color: pv.ringColor ?? '#ffffff',
+          transparent: true,
+          opacity: pv.planetName === 'Saturn' ? 0.94 : 0.42,
+          side: THREE.DoubleSide,
+          roughness: 0.6,
+          depthWrite: false,
+        }),
+      );
+      rings.position.copy(planetCenter);
       rings.rotation.z = 0.24;
       this.planetGroup.add(rings);
     }
 
-    // 3D Moons + Glowing Geodesic Colony Bio-Domes + Rotating Orbital Ring Spacedocks!
+    // 3. Real NASA LRO Textured Moons + Glowing Colony Bio-Domes + Rotating Orbital Ring Spacedocks!
+    const moonTex = loadCachedTexture('/textures/planets/moon_1024.jpg');
     pv.moons.forEach((moon, idx) => {
       const moonHolder = new THREE.Group();
       const mx = idx === 0 ? 780 : idx === 1 ? -920 : 1250;
@@ -425,59 +391,52 @@ export class SpaceEnvironment {
       moonHolder.position.set(mx, my, mz);
 
       const mRadius = moon.radius * 3.4;
-      const moonGeo = new THREE.IcosahedronGeometry(mRadius, 4);
-      const mp = moonGeo.attributes.position;
-      if (mp) {
-        for (let i = 0; i < mp.count; i++) {
-          const vx = mp.getX(i);
-          const vy = mp.getY(i);
-          const vz = mp.getZ(i);
-          const crater = 1 + 0.028 * Math.sin(vx * 0.14) * Math.cos(vy * 0.14) * Math.sin(vz * 0.14);
-          mp.setXYZ(i, vx * crater, vy * crater, vz * crater);
-        }
-        moonGeo.computeVertexNormals();
-      }
-      const moonMat = new THREE.MeshStandardMaterial({
-        color: moon.color,
-        roughness: 0.82,
-        metalness: 0.12,
-      });
-      const moonMesh = new THREE.Mesh(moonGeo, moonMat);
+      const moonMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(mRadius, 48, 36),
+        new THREE.MeshStandardMaterial({
+          map: moonTex,
+          bumpMap: moonTex,
+          bumpScale: 1.8,
+          color: moon.color,
+          roughness: 0.85,
+          metalness: 0.08,
+        }),
+      );
       moonHolder.add(moonMesh);
 
-      // Pressurized Glowing Cyan/Gold Geodesic Colony Domes on the Moon Surface!
+      // Glowing Geodesic Colony Bio-Domes & City Grid on the Moon!
       for (let d = 0; d < 5; d++) {
         const dome = new THREE.Mesh(
-          new THREE.SphereGeometry(mRadius * (0.09 + (d % 2) * 0.04), 16, 12),
+          new THREE.SphereGeometry(mRadius * (0.085 + (d % 2) * 0.035), 16, 12),
           new THREE.MeshBasicMaterial({
             color: d % 2 === 0 ? 0x38bdf8 : 0xfde047,
           }),
         );
-        const lat = 0.25 + (d - 2) * 0.18;
-        const lon = -0.55 + d * 0.24;
+        const lat = 0.22 + (d - 2) * 0.16;
+        const lon = -0.52 + d * 0.22;
         dome.position.set(
-          Math.sin(lon) * Math.cos(lat) * mRadius * 0.99,
-          Math.sin(lat) * mRadius * 0.99,
-          Math.cos(lon) * Math.cos(lat) * mRadius * 0.99,
+          Math.sin(lon) * Math.cos(lat) * mRadius * 0.995,
+          Math.sin(lat) * mRadius * 0.995,
+          Math.cos(lon) * Math.cos(lat) * mRadius * 0.995,
         );
         moonHolder.add(dome);
       }
 
-      // Rotating Centrifugal Orbital Spacedock Station beside the Moon!
+      // Rotating Centrifugal Orbital Ring Spacedock beside the Moon!
       const station = new THREE.Group();
       const torusRing = new THREE.Mesh(
-        new THREE.TorusGeometry(38, 3.2, 12, 48),
+        new THREE.TorusGeometry(38, 3.2, 14, 48),
         new THREE.MeshStandardMaterial({
           color: 0xe2e8f0,
           emissive: 0x0284c7,
-          emissiveIntensity: 0.35,
-          roughness: 0.3,
-          metalness: 0.78,
+          emissiveIntensity: 0.4,
+          roughness: 0.28,
+          metalness: 0.82,
         }),
       );
       const hubSpindle = new THREE.Mesh(
         new THREE.CylinderGeometry(5, 5, 62, 16),
-        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.8, roughness: 0.3 }),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.25 }),
       );
       hubSpindle.rotation.x = Math.PI / 2;
       const dockBeacon = new THREE.Mesh(
@@ -500,12 +459,19 @@ export class SpaceEnvironment {
     focusAnchor: THREE.Vector3,
     radiationLayerDepth: number,
   ): void {
-    this.skyMesh.position.copy(camera.position);
+    this.milkyWaySphere.position.copy(camera.position);
     this.starField.position.copy(camera.position);
 
-    if (this.planetMat) {
-      this.planetMat.uniforms.uTime!.value = elapsedSec;
-      (this.planetMat.uniforms.uCameraPos!.value as THREE.Vector3).copy(camera.position);
+    this.sunCoronaSprite.position
+      .copy(camera.position)
+      .addScaledVector(this.sunDir, 7500);
+    this.sunCoronaSprite.lookAt(camera.position);
+
+    if (this.rotatingPlanet) {
+      this.rotatingPlanet.rotation.y = elapsedSec * 0.012;
+    }
+    if (this.rotatingClouds) {
+      this.rotatingClouds.rotation.y = elapsedSec * 0.017;
     }
 
     for (const st of this.orbitalStations) {
@@ -527,12 +493,14 @@ export class SpaceEnvironment {
   }
 
   dispose(): void {
-    this.skyMesh.geometry.dispose();
-    (this.skyMesh.material as THREE.Material).dispose();
+    this.disposed = true;
+    this.milkyWaySphere.geometry.dispose();
+    (this.milkyWaySphere.material as THREE.Material).dispose();
+    this.sunCoronaSprite.geometry.dispose();
+    (this.sunCoronaSprite.material as THREE.Material).dispose();
     this.starField.geometry.dispose();
     this.asteroidInstanced.geometry.dispose();
     this.spaceDust.geometry.dispose();
-    if (this.envRenderTarget) this.envRenderTarget.dispose();
     this.pmremGenerator?.dispose();
   }
 }

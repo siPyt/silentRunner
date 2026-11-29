@@ -6,13 +6,13 @@
   "cleanUrls": true,
   "rewrites": [
     {
-      "source": "/((?!assets/|manifest\\.json|favicon\\.svg).*)",
+      "source": "/((?!assets/|textures/|models/|manifest\\.json|favicon\\.svg).*)",
       "destination": "/index.html"
     }
   ],
   "headers": [
     {
-      "source": "/assets/(.*)",
+      "source": "/(assets|textures|models)/(.*)",
       "headers": [
         {
           "key": "Cache-Control",

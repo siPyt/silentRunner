@@ -1,9 +1,18 @@
+import { N8AOPostPass } from 'n8ao';
+import {
+  BloomEffect,
+  EffectComposer,
+  EffectPass,
+  RenderPass,
+  SMAAEffect,
+  SMAAPreset,
+  ToneMappingEffect,
+  ToneMappingMode,
+  VignetteEffect,
+} from 'postprocessing';
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { EffectsManager } from '@/game/renderer/EffectsManager';
+import { modelAssetLoader } from '@/game/renderer/ModelAssetLoader';
 import {
   buildProjectileMesh,
   buildSubmarineMesh,
@@ -45,13 +54,13 @@ export interface ProjectedVesselMarker {
 
 /**
  * Coordinates the Three.js WebGL scene, real-time PCFSoftShadowMap shadows,
- * UnrealBloom post-processing, Naval Ocean vs. Deep-Space Solar System environments,
- * Phase-Cloak shader transitions, and 3D tap-to-lock target reticles.
+ * pmndrs/postprocessing + N8AO Screen-Space Ambient Occlusion + SMAA + Mipmap Bloom + ACES Filmic,
+ * Naval Ocean vs. Deep-Space Solar System environments, GLB overrides, and 3D tap-to-lock reticles.
  */
 export class SubmarineSceneController {
   private renderer: THREE.WebGLRenderer;
   private composer: EffectComposer;
-  private bloomPass: UnrealBloomPass;
+  private n8aoPass: N8AOPostPass;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private ocean: OceanEnvironment | null = null;
@@ -104,27 +113,45 @@ export class SubmarineSceneController {
     this.camera = new THREE.PerspectiveCamera(52, initW / initH, 0.5, 18000);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: false,
+      stencil: false,
+      depth: true,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(initW, initH);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = domain === 'space' ? 1.18 : 1.06;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = domain === 'space' ? 1.16 : 1.04;
     container.appendChild(this.renderer.domElement);
 
-    this.composer = new EffectComposer(this.renderer);
+    this.composer = new EffectComposer(this.renderer, {
+      frameBufferType: THREE.HalfFloatType,
+    });
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(initW, initH),
-      domain === 'space' ? 0.55 : 0.3,
-      0.42,
-      0.84,
+
+    this.n8aoPass = new N8AOPostPass(this.scene, this.camera, initW, initH);
+    this.n8aoPass.setQualityMode('Medium');
+    this.n8aoPass.configuration.halfRes = true;
+    this.n8aoPass.configuration.aoRadius = 4.8;
+    this.n8aoPass.configuration.distanceFalloff = 1.0;
+    this.n8aoPass.configuration.intensity = domain === 'space' ? 2.2 : 2.5;
+    this.composer.addPass(this.n8aoPass);
+
+    const bloomEffect = new BloomEffect({
+      intensity: domain === 'space' ? 1.15 : 0.62,
+      luminanceThreshold: 0.82,
+      luminanceSmoothing: 0.22,
+      mipmapBlur: true,
+    });
+    const smaaEffect = new SMAAEffect({ preset: SMAAPreset.HIGH });
+    const vignetteEffect = new VignetteEffect({ darkness: 0.3, offset: 0.36 });
+    const toneMappingEffect = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
+
+    this.composer.addPass(
+      new EffectPass(this.camera, bloomEffect, smaaEffect, vignetteEffect, toneMappingEffect),
     );
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
 
     if (domain === 'space') {
       this.spaceEnv = new SpaceEnvironment(this.scene, this.renderer);
@@ -192,7 +219,7 @@ export class SubmarineSceneController {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
-    this.bloomPass.resolution.set(w, h);
+    this.n8aoPass.setSize(w, h);
   }
 
   private bindInputGestures(dom: HTMLCanvasElement): void {
@@ -315,11 +342,24 @@ export class SubmarineSceneController {
       if (this.playerRig) {
         this.scene.remove(this.playerRig.root);
       }
-      this.playerRig = isSpace
-        ? buildSpaceSubmarineMesh(snapshot.player.classId)
-        : buildSubmarineMesh(snapshot.player.classId);
+      let preservedPlayerParts: THREE.Object3D[];
+      if (isSpace) {
+        const sRig = buildSpaceSubmarineMesh(snapshot.player.classId);
+        this.playerRig = sRig;
+        preservedPlayerParts = [sRig.cloakShell, ...sRig.thrusterGlows];
+      } else {
+        const nRig = buildSubmarineMesh(snapshot.player.classId);
+        this.playerRig = nRig;
+        preservedPlayerParts = [nRig.periscopeMast];
+      }
       this.loadedPlayerSubClass = snapshot.player.classId;
       this.scene.add(this.playerRig.root);
+      void modelAssetLoader.applySubmarineOverride(
+        snapshot.player.classId,
+        snapshot.domain,
+        this.playerRig.root,
+        preservedPlayerParts,
+      );
     }
 
     const p = snapshot.player;
@@ -375,6 +415,10 @@ export class SubmarineSceneController {
         rig = isSpace ? buildSpaceVesselMesh(v.blueprintId) : buildVesselMesh(v.blueprintId);
         this.vesselRigs.set(v.id, rig);
         this.scene.add(rig.root);
+        const preservedParts: THREE.Object3D[] = [];
+        if (rig.radarSpinner) preservedParts.push(rig.radarSpinner);
+        if (rig.heliRotor) preservedParts.push(rig.heliRotor);
+        void modelAssetLoader.applyVesselOverride(v.blueprintId, rig.root, preservedParts);
       }
 
       const hdgRad = THREE.MathUtils.degToRad(v.headingDeg);
@@ -584,8 +628,8 @@ export class SubmarineSceneController {
     this.camera.updateMatrixWorld();
     this.computeProjectedVesselMarkers(snapshot);
 
-    // 7. Update Environment & Render via EffectComposer (Shadows + Planar Water + UnrealBloom)
-    this.effects.update(dt);
+    // 7. Update Environment & Render via EffectComposer (N8AO SSAO + SMAA + Mipmap Bloom + ACES)
+    this.effects.update(dt, this.camera);
     if (isSpace && this.spaceEnv) {
       this.spaceEnv.update(
         snapshot.elapsedSec,
@@ -605,7 +649,7 @@ export class SubmarineSceneController {
     }
 
     if (this.viewMode !== 'sonar') {
-      this.composer.render();
+      this.composer.render(dt);
     }
   }
 

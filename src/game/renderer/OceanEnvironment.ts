@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { Water } from 'three/examples/jsm/objects/Water.js';
 import type { TimeOfDay } from '@/types/game';
@@ -19,6 +20,8 @@ interface NavalSkyPreset {
   underwaterColor: number;
   distortionScale: number;
   waveHeightScale: number;
+  hdriPath: string;
+  envIntensity: number;
 }
 
 const SKY_PRESETS: Record<TimeOfDay, NavalSkyPreset> = {
@@ -29,32 +32,36 @@ const SKY_PRESETS: Record<TimeOfDay, NavalSkyPreset> = {
     rayleigh: 2.8,
     mieCoefficient: 0.006,
     mieDirectionalG: 0.82,
-    waterColor: 0x00344d,
+    waterColor: 0x002b42,
     sunColor: 0xffb076,
-    sunIntensity: 3.2,
+    sunIntensity: 3.4,
     hemiSky: 0xfca5a5,
     hemiGround: 0x0b3b54,
     hemiIntensity: 1.15,
     underwaterColor: 0x074863,
-    distortionScale: 3.4,
+    distortionScale: 3.6,
     waveHeightScale: 1.0,
+    hdriPath: '/textures/env/sunrise_ocean_1k.hdr',
+    envIntensity: 1.15,
   },
   day: {
     elevationDeg: 32,
     azimuthDeg: 162,
-    turbidity: 3.2,
+    turbidity: 3.0,
     rayleigh: 1.65,
     mieCoefficient: 0.0035,
     mieDirectionalG: 0.78,
-    waterColor: 0x004466,
+    waterColor: 0x00334e,
     sunColor: 0xfffbeb,
-    sunIntensity: 3.8,
+    sunIntensity: 4.0,
     hemiSky: 0x93ddff,
     hemiGround: 0x0a4a6e,
-    hemiIntensity: 1.45,
+    hemiIntensity: 1.35,
     underwaterColor: 0x085e7d,
-    distortionScale: 3.6,
+    distortionScale: 3.8,
     waveHeightScale: 1.0,
+    hdriPath: '/textures/env/puresky_1k.hdr',
+    envIntensity: 1.3,
   },
   sunset: {
     elevationDeg: 2.8,
@@ -63,15 +70,17 @@ const SKY_PRESETS: Record<TimeOfDay, NavalSkyPreset> = {
     rayleigh: 3.4,
     mieCoefficient: 0.008,
     mieDirectionalG: 0.86,
-    waterColor: 0x062942,
+    waterColor: 0x06243b,
     sunColor: 0xff7b3a,
-    sunIntensity: 3.4,
+    sunIntensity: 3.5,
     hemiSky: 0xfd8b5c,
     hemiGround: 0x082840,
-    hemiIntensity: 1.1,
+    hemiIntensity: 1.05,
     underwaterColor: 0x083e59,
-    distortionScale: 3.9,
+    distortionScale: 4.0,
     waveHeightScale: 1.1,
+    hdriPath: '/textures/env/sunrise_ocean_1k.hdr',
+    envIntensity: 1.2,
   },
   night: {
     elevationDeg: -4,
@@ -80,15 +89,17 @@ const SKY_PRESETS: Record<TimeOfDay, NavalSkyPreset> = {
     rayleigh: 0.45,
     mieCoefficient: 0.002,
     mieDirectionalG: 0.7,
-    waterColor: 0x021324,
+    waterColor: 0x02101f,
     sunColor: 0x7dd3fc,
-    sunIntensity: 1.6,
+    sunIntensity: 1.5,
     hemiSky: 0x1e3a5f,
     hemiGround: 0x041529,
-    hemiIntensity: 0.95,
+    hemiIntensity: 0.9,
     underwaterColor: 0x052842,
     distortionScale: 2.8,
     waveHeightScale: 0.9,
+    hdriPath: '/textures/env/puresky_1k.hdr',
+    envIntensity: 0.45,
   },
   storm: {
     elevationDeg: 14,
@@ -97,86 +108,47 @@ const SKY_PRESETS: Record<TimeOfDay, NavalSkyPreset> = {
     rayleigh: 0.95,
     mieCoefficient: 0.022,
     mieDirectionalG: 0.65,
-    waterColor: 0x082330,
+    waterColor: 0x071f2b,
     sunColor: 0xcbd5e1,
     sunIntensity: 2.1,
     hemiSky: 0x64748b,
     hemiGround: 0x092230,
-    hemiIntensity: 1.15,
+    hemiIntensity: 1.1,
     underwaterColor: 0x06374a,
-    distortionScale: 7.2,
+    distortionScale: 7.5,
     waveHeightScale: 2.1,
+    hdriPath: '/textures/env/puresky_1k.hdr',
+    envIntensity: 0.75,
   },
 };
 
-let cachedWaterNormalMap: THREE.DataTexture | null = null;
+let fallbackWaterNormals: THREE.DataTexture | null = null;
+const hdriEnvCache = new Map<string, THREE.Texture>();
 
-/**
- * Generates a mathematically seamless 512x512 tangent-space RGB normal map
- * from 16 multi-directional ocean wave harmonics for Three.js `Water.js`.
- */
-function getSeamlessWaterNormalMap(): THREE.DataTexture {
-  if (cachedWaterNormalMap) return cachedWaterNormalMap;
-
-  const size = 256;
+function getInstantFallbackWaterNormalMap(): THREE.DataTexture {
+  if (fallbackWaterNormals) return fallbackWaterNormals;
+  const size = 128;
   const data = new Uint8Array(size * size * 4);
-  const waves: Array<{ nx: number; ny: number; amp: number; phase: number }> = [
-    { nx: 1, ny: 1, amp: 0.22, phase: 0.3 },
-    { nx: 2, ny: -1, amp: 0.18, phase: 1.4 },
-    { nx: 1, ny: 3, amp: 0.14, phase: 2.1 },
-    { nx: -3, ny: 2, amp: 0.12, phase: 0.8 },
-    { nx: 4, ny: 3, amp: 0.09, phase: 3.7 },
-    { nx: -5, ny: 4, amp: 0.075, phase: 1.9 },
-    { nx: 7, ny: -3, amp: 0.06, phase: 4.5 },
-    { nx: 6, ny: 8, amp: 0.05, phase: 2.6 },
-    { nx: -9, ny: 5, amp: 0.04, phase: 0.4 },
-    { nx: 11, ny: -7, amp: 0.032, phase: 5.1 },
-    { nx: -13, ny: -9, amp: 0.026, phase: 1.2 },
-    { nx: 16, ny: 11, amp: 0.02, phase: 3.0 },
-  ];
-
-  const twoPi = Math.PI * 2;
-  for (let y = 0; y < size; y++) {
-    const v = y / size;
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      let dHdu = 0;
-      let dHdv = 0;
-      for (const w of waves) {
-        const arg = twoPi * (w.nx * u + w.ny * v) + w.phase;
-        const c = Math.cos(arg) * w.amp;
-        dHdu += c * w.nx;
-        dHdv += c * w.ny;
-      }
-      const vx = -dHdu * 0.42;
-      const vy = -dHdv * 0.42;
-      const vz = 1.0;
-      const invLen = 1 / Math.hypot(vx, vy, vz);
-
-      const idx = (y * size + x) * 4;
-      data[idx] = Math.round((vx * invLen * 0.5 + 0.5) * 255);
-      data[idx + 1] = Math.round((vy * invLen * 0.5 + 0.5) * 255);
-      data[idx + 2] = Math.round((vz * invLen * 0.5 + 0.5) * 255);
-      data[idx + 3] = 255;
-    }
+  for (let i = 0; i < size * size; i++) {
+    data[i * 4] = 128;
+    data[i * 4 + 1] = 128;
+    data[i * 4 + 2] = 255;
+    data[i * 4 + 3] = 255;
   }
-
   const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
   tex.needsUpdate = true;
-  cachedWaterNormalMap = tex;
+  fallbackWaterNormals = tex;
   return tex;
 }
 
 /**
  * Photorealistic Naval Ocean & Underwater Renderer:
- * - Above water: Three.js `Sky` (Preetham Rayleigh/Mie atmosphere) + Three.js `Water` (real-time planar mirror reflections)
- * - Real-time `PCFSoftShadowMap` directional sun shadows tracking the submarine
- * - Underwater: Shimmering Snell's Window caustic surface canopy, volumetric god-rays, and caustic-lit 3D seamounts
+ * - Real photographic Three.js `waternormals.jpg` + Planar Mirror `Water`
+ * - Real 32-bit Poly Haven CC0 `.hdr` Equirectangular Sky PBR Lighting via `RGBELoader`
+ * - Preetham Atmospheric `Sky` + `2048x2048` `PCFSoftShadowMap` shadows
+ * - Underwater Snell's Window caustic canopy, god-ray cones, and sculpted seamount canyons
  */
 export class OceanEnvironment {
   public readonly group = new THREE.Group();
@@ -194,15 +166,15 @@ export class OceanEnvironment {
   private subKeyLight: THREE.PointLight;
   private fog: THREE.FogExp2;
   private pmremGenerator: THREE.PMREMGenerator | null = null;
-  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private sunDirection = new THREE.Vector3(0.4, 0.6, -0.7).normalize();
   private currentTimeOfDay: TimeOfDay = 'day';
+  private disposed = false;
 
   constructor(
     private readonly scene: THREE.Scene,
     renderer?: THREE.WebGLRenderer,
   ) {
-    this.fog = new THREE.FogExp2(0x88ccee, 0.00014);
+    this.fog = new THREE.FogExp2(0x88ccee, 0.00012);
     scene.fog = this.fog;
 
     if (renderer) {
@@ -210,8 +182,8 @@ export class OceanEnvironment {
       this.pmremGenerator.compileEquirectangularShader();
     }
 
-    // 1. Real Shadow-Casting Sunlight + Hemisphere Fill + Underwater Hull Key Light
-    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 3.6);
+    // 1. Shadow-Casting Sunlight + Hemisphere Fill + Underwater Hull Key Light
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 3.8);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 10;
@@ -221,42 +193,53 @@ export class OceanEnvironment {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.0004;
 
-    this.hemiLight = new THREE.HemisphereLight(0x93ddff, 0x0a4a6e, 1.45);
-    this.subKeyLight = new THREE.PointLight(0x38bdf8, 2.8, 180, 1.1);
+    this.hemiLight = new THREE.HemisphereLight(0x93ddff, 0x0a4a6e, 1.35);
+    this.subKeyLight = new THREE.PointLight(0x38bdf8, 2.6, 180, 1.1);
 
     this.group.add(this.sunLight, this.sunLight.target, this.hemiLight, this.subKeyLight);
 
-    // 2. Official Three.js Preetham Physical Atmospheric Sky
+    // 2. Preetham Physical Atmospheric Sky
     this.sky = new Sky();
     this.sky.scale.setScalar(16000);
     this.group.add(this.sky);
 
-    // 3. Official Three.js Planar-Reflection Ocean Water (Above-Water Surface)
+    // 3. Official Three.js Planar-Reflection Ocean Water with Photographic `waternormals.jpg`
     const waterGeo = new THREE.PlaneGeometry(16000, 16000);
     this.water = new Water(waterGeo, {
-      textureWidth: 512,
-      textureHeight: 512,
-      waterNormals: getSeamlessWaterNormalMap(),
+      textureWidth: 1024,
+      textureHeight: 1024,
+      waterNormals: getInstantFallbackWaterNormalMap(),
       sunDirection: this.sunDirection.clone(),
       sunColor: 0xfffbeb,
-      waterColor: 0x004466,
-      distortionScale: 3.6,
+      waterColor: 0x00334e,
+      distortionScale: 3.8,
       fog: true,
-      alpha: 0.9,
+      alpha: 0.92,
     });
     this.water.rotation.x = -Math.PI / 2;
     const waterMat = this.water.material as THREE.ShaderMaterial;
     waterMat.transparent = true;
     if (waterMat.uniforms.size) {
-      waterMat.uniforms.size.value = 3.2;
+      waterMat.uniforms.size.value = 2.6;
     }
     this.group.add(this.water);
 
-    // 4. Underwater Overhead Sunlit Caustic Canopy (Visible when camera dives underwater)
+    // Load real photographic seamless ocean wave normal map
+    new THREE.TextureLoader().load('/textures/waternormals.jpg', (tex) => {
+      if (this.disposed) return;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      const uniforms = (this.water.material as THREE.ShaderMaterial).uniforms;
+      if (uniforms.normalSampler) {
+        uniforms.normalSampler.value = tex;
+      }
+    });
+
+    // 4. Underwater Overhead Sunlit Caustic Canopy
     const canopyGeo = new THREE.PlaneGeometry(8000, 8000, 64, 64);
-    canopyGeo.rotateX(Math.PI / 2); // faces downward toward submerged camera
+    canopyGeo.rotateX(Math.PI / 2);
     this.underwaterCanopyMat = new THREE.ShaderMaterial({
       transparent: true,
       side: THREE.DoubleSide,
@@ -347,7 +330,7 @@ export class OceanEnvironment {
     this.thermoclineMesh.position.y = -105;
     this.group.add(this.thermoclineMesh);
 
-    // 7. Dramatic 3D Underwater Seamounts & Caustic-Illuminated Canyon Terrain
+    // 7. Dramatic 3D Underwater Seamounts & Caustic Canyon Terrain
     const floorGeo = new THREE.PlaneGeometry(9000, 9000, 110, 110);
     floorGeo.rotateX(-Math.PI / 2);
     const posAttr = floorGeo.attributes.position;
@@ -406,7 +389,7 @@ export class OceanEnvironment {
     this.seaFloorMesh.position.y = -240;
     this.group.add(this.seaFloorMesh);
 
-    // 8. Underwater Plankton / Marine Snow
+    // 8. Marine Snow
     const snowCount = 1200;
     const snowPositions = new Float32Array(snowCount * 3);
     for (let i = 0; i < snowCount; i++) {
@@ -462,25 +445,42 @@ export class OceanEnvironment {
     (this.underwaterCanopyMat.uniforms.uSunColor!.value as THREE.Color).setHex(p.sunColor);
     (this.underwaterCanopyMat.uniforms.uWaterTint!.value as THREE.Color).setHex(p.underwaterColor);
 
-    if (this.pmremGenerator) {
-      const envScene = new THREE.Scene();
-      const skyClone = new Sky();
-      skyClone.scale.setScalar(100);
-      const cu = skyClone.material.uniforms;
-      cu.turbidity!.value = p.turbidity;
-      cu.rayleigh!.value = p.rayleigh;
-      cu.mieCoefficient!.value = p.mieCoefficient;
-      cu.mieDirectionalG!.value = p.mieDirectionalG;
-      (cu.sunPosition!.value as THREE.Vector3).copy(this.sunDirection);
-      envScene.add(skyClone);
+    this.scene.environmentIntensity = p.envIntensity;
 
-      if (this.envRenderTarget) {
-        this.envRenderTarget.dispose();
+    // Load real 32-bit Poly Haven CC0 HDRI environment lighting (with Sky fallback while loading)
+    if (this.pmremGenerator) {
+      const cached = hdriEnvCache.get(p.hdriPath);
+      if (cached) {
+        this.scene.environment = cached;
+      } else {
+        const envScene = new THREE.Scene();
+        const skyClone = new Sky();
+        skyClone.scale.setScalar(100);
+        Object.assign(skyClone.material.uniforms, this.sky.material.uniforms);
+        envScene.add(skyClone);
+        const fallbackRt = this.pmremGenerator.fromScene(envScene, 0.02);
+        this.scene.environment = fallbackRt.texture;
+        skyClone.geometry.dispose();
+        skyClone.material.dispose();
+
+        new RGBELoader().load(
+          p.hdriPath,
+          (hdrTex) => {
+            if (this.disposed || !this.pmremGenerator) {
+              hdrTex.dispose();
+              return;
+            }
+            const rt = this.pmremGenerator.fromEquirectangular(hdrTex);
+            hdrTex.dispose();
+            hdriEnvCache.set(p.hdriPath, rt.texture);
+            if (SKY_PRESETS[this.currentTimeOfDay].hdriPath === p.hdriPath) {
+              this.scene.environment = rt.texture;
+            }
+          },
+          undefined,
+          () => undefined,
+        );
       }
-      this.envRenderTarget = this.pmremGenerator.fromScene(envScene, 0.02);
-      this.scene.environment = this.envRenderTarget.texture;
-      skyClone.geometry.dispose();
-      skyClone.material.dispose();
     }
   }
 
@@ -514,10 +514,7 @@ export class OceanEnvironment {
     this.floorMaterial.uniforms.uTime!.value = elapsedSec;
     (this.floorMaterial.uniforms.uCameraPos!.value as THREE.Vector3).copy(camera.position);
 
-    // Keep shadow-casting sun & environment centered on player submarine
-    this.sunLight.position
-      .copy(focusAnchor)
-      .addScaledVector(this.sunDirection, 320);
+    this.sunLight.position.copy(focusAnchor).addScaledVector(this.sunDirection, 320);
     this.sunLight.target.position.copy(focusAnchor);
     this.sunLight.target.updateMatrixWorld();
 
@@ -531,12 +528,12 @@ export class OceanEnvironment {
     this.thermoclineMesh.position.set(snapX, -thermoclineDepthMeters, snapZ);
     this.seaFloorMesh.position.set(snapX, -Math.min(260, seaFloorDepthMeters), snapZ);
 
-    // Toggle seamlessly between Planar-Reflection Above-Water Ocean vs. Underwater Caustic World
     this.water.visible = !isUnderwater;
     this.sky.visible = !isUnderwater;
     this.underwaterCanopy.visible = isUnderwater;
     this.marineSnow.visible = isUnderwater;
-    this.godRaysGroup.visible = isUnderwater && camera.position.y > -180 && this.currentTimeOfDay !== 'night';
+    this.godRaysGroup.visible =
+      isUnderwater && camera.position.y > -180 && this.currentTimeOfDay !== 'night';
 
     if (this.godRaysGroup.visible) {
       this.godRaysGroup.position.set(focusAnchor.x, 0, focusAnchor.z);
@@ -548,19 +545,22 @@ export class OceanEnvironment {
       this.marineSnow.position.set(boxSnapX, Math.sin(elapsedSec * 0.3) * 1.4, boxSnapZ);
 
       const depthFactor = Math.min(1, Math.max(0, -camera.position.y / 300));
-      const uwCol = new THREE.Color(p.underwaterColor).lerp(new THREE.Color(0x020d1c), depthFactor * 0.72);
+      const uwCol = new THREE.Color(p.underwaterColor).lerp(
+        new THREE.Color(0x020d1c),
+        depthFactor * 0.72,
+      );
       scene.background = uwCol;
       this.fog.color.copy(uwCol);
-      // Crystal-clear underwater visibility so seamounts & distant ships/subs remain crisp!
-      this.fog.density = 0.00058 + depthFactor * 0.00045;
+      this.fog.density = 0.00055 + depthFactor * 0.00045;
     } else {
       scene.background = null;
       this.fog.color.setHex(p.hemiSky);
-      this.fog.density = this.currentTimeOfDay === 'storm' ? 0.00038 : 0.00011;
+      this.fog.density = this.currentTimeOfDay === 'storm' ? 0.00036 : 0.0001;
     }
   }
 
   dispose(): void {
+    this.disposed = true;
     this.water.geometry.dispose();
     (this.water.material as THREE.Material).dispose();
     this.sky.geometry.dispose();
@@ -571,9 +571,6 @@ export class OceanEnvironment {
     this.seaFloorMesh.geometry.dispose();
     this.floorMaterial.dispose();
     this.marineSnow.geometry.dispose();
-    if (this.envRenderTarget) {
-      this.envRenderTarget.dispose();
-    }
     this.pmremGenerator?.dispose();
   }
 }
