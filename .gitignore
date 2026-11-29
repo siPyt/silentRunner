@@ -39,3 +39,16 @@ ios/App/Pods/
 android/.gradle/
 android/app/build/
 *.tsbuildinfo
+
+# Unity 2022.3 HDRP Generated Cache & Binaries
+[Uu]nity/[Ll]ibrary/
+[Uu]nity/[Tt]emp/
+[Uu]nity/[Oo]bj/
+[Uu]nity/[Ll]ogs/
+[Uu]nity/[Uu]ser[Ss]ettings/
+[Uu]nity/[Bb]uilds/
+[Uu]nity/[Mm]emoryCaptures/
+[Uu]nity/*.csproj
+[Uu]nity/*.sln
+[Uu]nity/.vs/
+[Uu]nity/.vscode/
