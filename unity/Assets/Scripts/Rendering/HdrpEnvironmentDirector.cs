@@ -216,10 +216,10 @@ namespace SilentRunning.Rendering
                     break;
                 case TimeOfDayPreset.NightWatch:
                     _sunLight.transform.rotation = Quaternion.Euler(35f, -160f, 0f);
-                    _sunLight.intensity = 220f; // Crisp Atlantic silver moonlight so wet submarine hull & swells read clearly
-                    _sunLight.color = new Color(0.68f, 0.82f, 0.98f);
+                    _sunLight.intensity = 4200f; // Crisp Full-Moon Atlantic silver-cobalt illumination so ships, swells & sub stay clearly visible!
+                    _sunLight.color = new Color(0.76f, 0.88f, 1.0f);
                     _volClouds.cloudPreset = VolumetricClouds.CloudPresets.Cloudy;
-                    _fog.meanFreePath.Override(2600f);
+                    _fog.meanFreePath.Override(3200f);
                     if (_oceanWater != null) _oceanWater.largeWindSpeed = 30f;
                     break;
                 case TimeOfDayPreset.ArcticStorm:

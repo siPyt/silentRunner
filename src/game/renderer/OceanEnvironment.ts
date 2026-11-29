@@ -115,25 +115,25 @@ const ATMOSPHERE_PRESETS: Record<TimeOfDay, NavalAtmospherePreset> = {
     envIntensity: 1.45,
   },
   night: {
-    elevationDeg: 22,
+    elevationDeg: 32,
     azimuthDeg: 168,
-    skyZenith: 0x050d1c,
-    skyHorizon: 0x162b42,
-    fogColor: 0x0c1b2c,
-    fogDensity: 0.00016,
-    waterDeep: 0x020913,
-    waterScatter: 0x062536,
-    sunColor: 0x9ec5e8,
-    sunIntensity: 1.85,
-    hemiSky: 0x2c4b6e,
-    hemiGround: 0x091a2c,
-    hemiIntensity: 1.18,
-    cloudCoverage: 0.48,
-    cloudDarkness: 0.74,
+    skyZenith: 0x132c4e,
+    skyHorizon: 0x3b6998,
+    fogColor: 0x24466b,
+    fogDensity: 0.00010,
+    waterDeep: 0x0b2847,
+    waterScatter: 0x1b688c,
+    sunColor: 0xdbeafe,
+    sunIntensity: 3.6,
+    hemiSky: 0x7cb0e0,
+    hemiGround: 0x264c73,
+    hemiIntensity: 1.75,
+    cloudCoverage: 0.44,
+    cloudDarkness: 0.56,
     waveScale: 0.95,
-    foamIntensity: 0.72,
+    foamIntensity: 0.85,
     hdriPath: '/assets/env/puresky_1k.hdr',
-    envIntensity: 0.95,
+    envIntensity: 1.55,
   },
   storm: {
     elevationDeg: 15,
@@ -457,6 +457,7 @@ const OCEAN_SURFACE_FRAG = /* glsl */ `
   uniform float uFogDensity;
   uniform float uFoamIntensity;
   uniform float uLightning;
+  uniform vec3 uSubPos;
 
   varying vec3 vWorldPos;
   varying vec3 vWaveNormal;
@@ -570,8 +571,15 @@ const OCEAN_SURFACE_FRAG = /* glsl */ `
     float fogFactor = 1.0 - exp(-pow(dist * uFogDensity, 1.35));
     col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
+    // Crystalline Sub-Surface Hull Clarity Window: when viewing own shallowly submerged submarine from above water,
+    // allow clear sapphire transmission through the surface above the hull so the sub never vanishes under dark waves!
+    float subHorizDist = length(vWorldPos.xz - uSubPos.xz);
+    float shallowSubFactor = smoothstep(-48.0, -2.0, uSubPos.y) * step(uSubPos.y, 0.5);
+    float hullWindow = (1.0 - smoothstep(14.0, 52.0, subHorizDist)) * shallowSubFactor;
+    float finalAlpha = mix(0.96, 0.44, hullWindow);
+
     #include <logdepthbuf_fragment>
-    gl_FragColor = vec4(col, 0.97);
+    gl_FragColor = vec4(col, finalAlpha);
   }
 `;
 
@@ -666,9 +674,10 @@ export class OceanEnvironment {
     this.sunLight.add(oceanLensflare);
 
     this.hemiLight = new THREE.HemisphereLight(0x89a5ba, 0x071c29, 1.15);
-    this.subKeyLight = new THREE.PointLight(0x8fd6f7, 2.8, 220, 0.8);
-    this.subRimLight = new THREE.PointLight(0xbbe6ff, 2.4, 210, 0.8);
-    this.subFillLight = new THREE.PointLight(0x468db3, 1.4, 165, 0.9);
+    // decay = 0 prevents physical 1/r^2 candela attenuation at 28m camera standoff, delivering true Lux onto the submarine!
+    this.subKeyLight = new THREE.PointLight(0xa5dcff, 2.8, 260, 0);
+    this.subRimLight = new THREE.PointLight(0xdbeafe, 2.4, 240, 0);
+    this.subFillLight = new THREE.PointLight(0x60a5fa, 1.6, 200, 0);
     this.group.add(
       this.sunLight,
       this.sunLight.target,
@@ -718,6 +727,7 @@ export class OceanEnvironment {
         uFogDensity: { value: 0.00014 },
         uFoamIntensity: { value: 1.0 },
         uLightning: { value: 0.0 },
+        uSubPos: { value: new THREE.Vector3() },
       },
       vertexShader: OCEAN_SURFACE_VERT,
       fragmentShader: OCEAN_SURFACE_FRAG,
@@ -1201,6 +1211,7 @@ export class OceanEnvironment {
     this.skyMat.uniforms.uTime!.value = elapsedSec;
     this.oceanMat.uniforms.uTime!.value = elapsedSec;
     (this.oceanMat.uniforms.uCameraPos!.value as THREE.Vector3).copy(camera.position);
+    (this.oceanMat.uniforms.uSubPos!.value as THREE.Vector3).copy(focusAnchor);
 
     this.floorMaterial.uniforms.uTime!.value = elapsedSec;
     (this.floorMaterial.uniforms.uCameraPos!.value as THREE.Vector3).copy(camera.position);
@@ -1252,26 +1263,26 @@ export class OceanEnvironment {
       this.currentTimeOfDay === 'dawn';
 
     const keyPower = isNight
-      ? 6.4
+      ? 4.2
       : isUnderwater
-        ? 4.8
+        ? 3.6
         : isLowLight
-          ? 4.0
-          : 1.5;
+          ? 2.8
+          : 1.2;
     const rimPower = isNight
-      ? 5.8
+      ? 3.8
       : isUnderwater
-        ? 4.2
+        ? 3.2
         : isLowLight
-          ? 3.6
-          : 1.3;
+          ? 2.5
+          : 1.0;
     const fillPower = isNight
-      ? 3.0
+      ? 2.4
       : isUnderwater
-        ? 2.4
+        ? 2.0
         : isLowLight
-          ? 1.9
-          : 0.7;
+          ? 1.5
+          : 0.6;
 
     this.subKeyLight.position.set(
       focusAnchor.x + nx * 12 + rx * 16,
@@ -1300,9 +1311,13 @@ export class OceanEnvironment {
     this.marineSnow.visible = isUnderwater;
 
     if (isUnderwater) {
-      const depthFactor = Math.min(1, Math.abs(camera.position.y) / 240);
-      this.fog.color.setHex(p.waterDeep).lerp(new THREE.Color(p.waterScatter), 0.38 * (1 - depthFactor));
-      this.fog.density = 0.0022 + depthFactor * 0.0018;
+      const depthFactor = Math.min(1, Math.abs(camera.position.y) / 280);
+      const uwBase = isNight ? 0x0e3456 : p.waterDeep;
+      const uwScatter = isNight ? 0x1e6085 : p.waterScatter;
+      this.fog.color
+        .setHex(uwBase)
+        .lerp(new THREE.Color(uwScatter), 0.52 * (1 - depthFactor * 0.65));
+      this.fog.density = 0.0012 + depthFactor * 0.0011;
       scene.background = this.fog.color;
     } else {
       this.fog.color.setHex(p.fogColor);

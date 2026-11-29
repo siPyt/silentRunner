@@ -433,44 +433,73 @@ export class EffectsManager {
     this.spawnRing({ x: pos.x, y: 0.22, z: pos.z }, '#bae6fd', 26, 1.45);
   }
 
-  spawnExplosion(pos: Vec3, magnitude = 1.0): void {
-    // 1. Multi-layered volumetric blackbody fireballs & billowing blast clouds
-    const count = 12;
+  spawnExplosion(pos: Vec3, magnitude = 1.0, isSpace = false): void {
+    const scaleBoost = Math.max(1.15, magnitude * 1.35);
+
+    // 1. Massive Ship-Scale Multi-Layered Blackbody Fireballs & Secondary Magazine Detonations!
+    const count = magnitude >= 1.4 ? 22 : 15;
     for (let i = 0; i < count; i++) {
-      const fireMat = this.createPuffMaterial(0.0, 0.96);
+      const alongHull = (i % 3 - 1) * 14 * scaleBoost;
+      const fireMat = this.createPuffMaterial(i < 5 ? 4.0 : 0.0, 0.98);
       const fireball = new THREE.Mesh(this.sharedQuadGeo, fireMat);
       fireball.position.set(
-        pos.x + (Math.random() - 0.5) * 6.5 * magnitude,
-        pos.y + Math.random() * 4.5 * magnitude,
-        pos.z + (Math.random() - 0.5) * 6.5 * magnitude,
+        pos.x + alongHull * 0.65 + (Math.random() - 0.5) * 11 * scaleBoost,
+        pos.y + Math.random() * 8.5 * scaleBoost,
+        pos.z + alongHull + (Math.random() - 0.5) * 11 * scaleBoost,
       );
       this.group.add(fireball);
       this.puffs.push({
         mesh: fireball,
         kind: 'fireball',
         velocity: new THREE.Vector3(
-          (Math.random() - 0.5) * 13 * magnitude,
-          (3.5 + Math.random() * 13) * magnitude,
-          (Math.random() - 0.5) * 13 * magnitude,
+          (Math.random() - 0.5) * 22 * scaleBoost,
+          (isSpace ? (Math.random() - 0.35) * 20 : 6 + Math.random() * 18) * scaleBoost,
+          (Math.random() - 0.5) * 22 * scaleBoost,
         ),
         age: 0,
-        maxAge: 1.55 + Math.random() * 0.45,
-        startScale: 4.8 * magnitude,
-        endScale: 19.5 * magnitude,
+        maxAge: 1.9 + Math.random() * 0.75,
+        startScale: 8.5 * scaleBoost,
+        endScale: 36.0 * scaleBoost,
         aspectY: 1.0,
-        spinSpeed: (Math.random() - 0.5) * 1.9,
+        spinSpeed: (Math.random() - 0.5) * 2.2,
         rotationZ: Math.random() * Math.PI * 2,
       });
     }
 
-    // 2. Towering turbulent white-water geyser plume if near/at ocean surface
-    if (pos.y > -35) {
-      for (let k = 0; k < 2; k++) {
+    // 2. Incandescent Hull-Plate Shrapnel & Burning Debris Plumes Arcing Outward!
+    for (let d = 0; d < 8; d++) {
+      const debrisMat = this.createPuffMaterial(3.0, 0.92);
+      const shard = new THREE.Mesh(this.sharedQuadGeo, debrisMat);
+      shard.position.set(pos.x, pos.y + 2, pos.z);
+      this.group.add(shard);
+      const ang = (d / 8) * Math.PI * 2 + Math.random() * 0.5;
+      const outSpd = (26 + Math.random() * 28) * scaleBoost;
+      this.puffs.push({
+        mesh: shard,
+        kind: 'exhaust',
+        velocity: new THREE.Vector3(
+          Math.cos(ang) * outSpd,
+          (isSpace ? (Math.random() - 0.5) * 32 : 18 + Math.random() * 22) * scaleBoost,
+          Math.sin(ang) * outSpd,
+        ),
+        age: 0,
+        maxAge: 1.45 + Math.random() * 0.4,
+        startScale: 3.2 * scaleBoost,
+        endScale: 9.5 * scaleBoost,
+        aspectY: 1.0,
+        spinSpeed: (Math.random() - 0.5) * 4.0,
+        rotationZ: Math.random() * Math.PI * 2,
+      });
+    }
+
+    // 3. Towering Turbulent White-Water Geyser Plume (Naval Ocean Only!)
+    if (!isSpace && pos.y > -35) {
+      for (let k = 0; k < 3; k++) {
         const plumeMat = new THREE.ShaderMaterial({
           uniforms: {
             uAgeNorm: { value: 0 },
             uSeed: { value: Math.random() * 100 },
-            uOpacity: { value: 0.92 },
+            uOpacity: { value: 0.94 },
           },
           vertexShader: BILLBOARD_VERT,
           fragmentShader: VOLUMETRIC_PLUME_FRAG,
@@ -480,32 +509,38 @@ export class EffectsManager {
         });
         const plume = new THREE.Mesh(this.sharedPlumeGeo, plumeMat);
         plume.position.set(
-          pos.x + (k === 0 ? 0 : (Math.random() - 0.5) * 3 * magnitude),
+          pos.x + (k === 0 ? 0 : (Math.random() - 0.5) * 9 * scaleBoost),
           Math.max(0, pos.y),
-          pos.z + (k === 0 ? 0 : (Math.random() - 0.5) * 3 * magnitude),
+          pos.z + (k === 0 ? 0 : (Math.random() - 0.5) * 9 * scaleBoost),
         );
         this.group.add(plume);
         this.puffs.push({
           mesh: plume,
           kind: 'plume',
-          velocity: new THREE.Vector3(0, 3.2 * magnitude, 0),
+          velocity: new THREE.Vector3(0, 4.8 * scaleBoost, 0),
           age: 0,
-          maxAge: 2.6 + k * 0.35,
-          startScale: (9.0 - k * 2) * magnitude,
-          endScale: (32.0 - k * 4) * magnitude,
-          aspectY: 2.35,
+          maxAge: 2.9 + k * 0.35,
+          startScale: (13.0 - k * 2.5) * scaleBoost,
+          endScale: (46.0 - k * 5) * scaleBoost,
+          aspectY: 2.45,
           spinSpeed: 0,
           rotationZ: 0,
         });
       }
     }
 
-    // 3. Expanding supersonic shockwave ring
+    // 4. Dual Expanding Supersonic Blast Shockwave Rings
     this.spawnRing(
-      { x: pos.x, y: Math.max(-2, pos.y + 0.35), z: pos.z },
+      { x: pos.x, y: isSpace ? pos.y : Math.max(-2, pos.y + 0.45), z: pos.z },
+      '#fde047',
+      95 * scaleBoost,
+      1.35,
+    );
+    this.spawnRing(
+      { x: pos.x, y: isSpace ? pos.y : Math.max(-2, pos.y + 0.35), z: pos.z },
       '#7dd3fc',
-      64 * magnitude,
-      1.95,
+      135 * scaleBoost,
+      2.1,
     );
   }
 

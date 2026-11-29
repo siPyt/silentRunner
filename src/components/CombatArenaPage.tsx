@@ -201,6 +201,24 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
         } else if (ev.type === 'explosion_hit' || ev.type === 'vessel_sunk') {
           soundEngine.playExplosion(ev.magnitude ?? 1.0);
           void platformService.impactHeavy();
+          // Automatically cut to Ship Explosion Kill-Cam when a missile/torpedo hits or sinks an enemy ship!
+          if (ev.position) {
+            const distFromPlayer = Math.hypot(
+              ev.position.x - snap.player.position.x,
+              ev.position.z - snap.player.position.z,
+            );
+            if (
+              (ev.type === 'vessel_sunk' || distFromPlayer > 48) &&
+              (viewModeRef.current === 'orbit' || viewModeRef.current === 'weapon')
+            ) {
+              if (viewModeRef.current === 'orbit') {
+                autoWeaponCamRef.current = true;
+                sceneCtrl?.setViewMode('weapon');
+                viewModeRef.current = 'weapon';
+                setViewMode('weapon');
+              }
+            }
+          }
         } else if (ev.type === 'active_ping') {
           soundEngine.playActiveSonarPing(ev.severity === 'warning');
         } else if (ev.type === 'incoming_torpedo') {

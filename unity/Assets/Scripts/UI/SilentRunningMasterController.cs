@@ -47,6 +47,8 @@ namespace SilentRunning.UI
 
         private Vector3? _nukeWitnessPos;
         private float _nukeWitnessTimer;
+        private Vector3? _strikeWitnessPos;
+        private float _strikeWitnessTimer;
         private float _camShakeTimer;
         private float _vfxTrailTimer;
         private Light _subKeyFillLight;
@@ -352,8 +354,14 @@ namespace SilentRunning.UI
                     case "hit":
                     case "sunk":
                         _audio.PlayExplosion(ev.Magnitude);
-                        _vfx.SpawnConventionalExplosion(ev.Position, ev.Magnitude, _sim.Domain);
-                        _camShakeTimer = Mathf.Max(_camShakeTimer, 0.65f);
+                        _vfx.SpawnConventionalExplosion(ev.Position, ev.Magnitude * 1.45f, _sim.Domain);
+                        _camShakeTimer = Mathf.Max(_camShakeTimer, ev.Type == "sunk" ? 1.1f : 0.65f);
+                        if (ev.Type == "sunk" || SilentRunningSimEngine.HorizontalDist(ev.Position, _sim.Player.Position) > 48f)
+                        {
+                            _strikeWitnessPos = ev.Position;
+                            _strikeWitnessTimer = ev.Type == "sunk" ? 4.2f : 3.0f;
+                            if (_station == CameraStation.BridgeOrbit) SwitchStation(CameraStation.WeaponCam);
+                        }
                         break;
                     case "ping":
                         _audio.PlayPing();
@@ -583,6 +591,11 @@ namespace SilentRunning.UI
                 _nukeWitnessTimer -= dt;
                 if (_nukeWitnessTimer <= 0f) _nukeWitnessPos = null;
             }
+            if (_strikeWitnessTimer > 0f)
+            {
+                _strikeWitnessTimer -= dt;
+                if (_strikeWitnessTimer <= 0f) _strikeWitnessPos = null;
+            }
 
             var p = _sim.Player;
 
@@ -598,7 +611,7 @@ namespace SilentRunning.UI
             else if (_station == CameraStation.WeaponCam)
             {
                 var tracked = _sim.Projectiles.FirstOrDefault(pr => pr.Id == _sim.FollowedProjectileId && !pr.Exploded);
-                bool showTracked = tracked != null && (!_nukeWitnessPos.HasValue || tracked.Kind == WeaponKind.TridentNuclearSlbm);
+                bool showTracked = tracked != null && !_strikeWitnessPos.HasValue && (!_nukeWitnessPos.HasValue || tracked.Kind == WeaponKind.TridentNuclearSlbm);
                 if (showTracked)
                 {
                     bool isNuke = tracked.Kind == WeaponKind.TridentNuclearSlbm;
@@ -628,6 +641,19 @@ namespace SilentRunning.UI
                         _cam.transform.position = wp + new Vector3(Mathf.Sin(pan) * 1040f, 270f, -Mathf.Cos(pan) * 1040f);
                         _cam.transform.LookAt(wp + Vector3.up * 230f);
                     }
+                }
+                else if (_strikeWitnessPos.HasValue)
+                {
+                    Vector3 sp = _strikeWitnessPos.Value;
+                    Vector3 outDir = (p.Position - sp);
+                    outDir.y = 0f;
+                    outDir = outDir.sqrMagnitude > 1f ? outDir.normalized : Vector3.back;
+                    float sweep = 32f + (4.2f - _strikeWitnessTimer) * 16f;
+                    outDir = Quaternion.Euler(0f, sweep, 0f) * outDir;
+                    float standoff = _sim.Domain == TheaterDomain.Space ? 155f : 175f;
+                    float camY = _sim.Domain == TheaterDomain.Space ? sp.y + 34f : Mathf.Max(28f, sp.y + 38f);
+                    _cam.transform.position = new Vector3(sp.x + outDir.x * standoff, camY, sp.z + outDir.z * standoff);
+                    _cam.transform.LookAt(new Vector3(sp.x, _sim.Domain == TheaterDomain.Space ? sp.y + 4f : Mathf.Max(4f, sp.y + 8f), sp.z));
                 }
                 else
                 {

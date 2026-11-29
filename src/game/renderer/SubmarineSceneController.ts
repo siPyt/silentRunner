@@ -133,10 +133,18 @@ export class SubmarineSceneController {
   private nuclearFlashTimer = 0;
   private cameraShakeTimer = 0;
   private nuclearPointLight: THREE.PointLight;
+  private strikeFlashLight: THREE.PointLight;
+  private strikeFlashTimer = 0;
   private nukeWitness: {
     pos: THREE.Vector3;
     outwardDir: THREE.Vector3;
     timerSec: number;
+  } | null = null;
+  private strikeWitness: {
+    pos: THREE.Vector3;
+    outwardDir: THREE.Vector3;
+    timerSec: number;
+    maxTimerSec: number;
   } | null = null;
   private lastProjectedMarkers: ProjectedVesselMarker[] = [];
 
@@ -224,7 +232,8 @@ export class SubmarineSceneController {
 
     this.effects = new EffectsManager(this.scene);
     this.nuclearPointLight = new THREE.PointLight(0xff9e44, 0, 9000, 0.65);
-    this.scene.add(this.nuclearPointLight);
+    this.strikeFlashLight = new THREE.PointLight(0xff8c24, 0, 380, 0);
+    this.scene.add(this.nuclearPointLight, this.strikeFlashLight);
     this.bindInputGestures(this.renderer.domElement);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -278,7 +287,10 @@ export class SubmarineSceneController {
   }
 
   hasActiveNukeWitness(): boolean {
-    return this.nukeWitness !== null && this.nukeWitness.timerSec > 0;
+    return (
+      (this.nukeWitness !== null && this.nukeWitness.timerSec > 0) ||
+      (this.strikeWitness !== null && this.strikeWitness.timerSec > 0)
+    );
   }
 
   private applyPeriscopeFov(): void {
@@ -808,7 +820,35 @@ export class SubmarineSceneController {
             timerSec: 5.5,
           };
         } else if (ev.type === 'explosion_hit' || ev.type === 'vessel_sunk') {
-          this.effects.spawnExplosion(ev.position, ev.magnitude ?? 1.0);
+          this.effects.spawnExplosion(ev.position, ev.magnitude ?? 1.0, isSpace);
+          this.strikeFlashLight.position.set(ev.position.x, ev.position.y + 14, ev.position.z);
+          this.strikeFlashLight.intensity = ev.type === 'vessel_sunk' ? 18 : 11;
+          this.strikeFlashTimer = 1.1;
+          this.cameraShakeTimer = Math.max(this.cameraShakeTimer, ev.type === 'vessel_sunk' ? 1.1 : 0.6);
+
+          // Activate Ship Explosion Kill-Cam witness whenever a player missile/torpedo hits or sinks a vessel!
+          const distFromPlayer = Math.hypot(
+            ev.position.x - p.position.x,
+            ev.position.z - p.position.z,
+          );
+          if (ev.type === 'vessel_sunk' || distFromPlayer > 48) {
+            const outDir = new THREE.Vector3(
+              p.position.x - ev.position.x,
+              0,
+              p.position.z - ev.position.z,
+            );
+            if (outDir.lengthSq() < 1) {
+              outDir.set(0.4, 0, 1);
+            }
+            outDir.normalize();
+            const holdSec = ev.type === 'vessel_sunk' ? 4.2 : 3.0;
+            this.strikeWitness = {
+              pos: new THREE.Vector3(ev.position.x, ev.position.y, ev.position.z),
+              outwardDir: outDir,
+              timerSec: holdSec,
+              maxTimerSec: holdSec,
+            };
+          }
         } else if (!isSpace && ev.type === 'missile_broach') {
           this.effects.spawnMissileBroachSplash(ev.position);
         } else if (ev.type === 'active_ping') {
@@ -817,8 +857,14 @@ export class SubmarineSceneController {
       }
     }
 
-    // Decay nuclear thermal flash & dynamic ground-zero illumination (tuned so impact fireball stays crisp!)
-    const baseExposure = isSpace ? 1.18 : 1.06;
+    // Decay nuclear / ship-strike flash & preserve luminous Night / Storm / Underwater base exposure!
+    const baseExposure = isSpace
+      ? 1.22
+      : snapshot.timeOfDay === 'night'
+        ? 1.54
+        : snapshot.timeOfDay === 'storm' || snapshot.player.depthMeters > 14
+          ? 1.32
+          : 1.10;
     if (this.nuclearFlashTimer > 0) {
       this.nuclearFlashTimer = Math.max(0, this.nuclearFlashTimer - dt);
       const flashNorm = this.nuclearFlashTimer / 1.8;
@@ -829,10 +875,23 @@ export class SubmarineSceneController {
       this.nuclearPointLight.intensity = 0;
     }
 
+    if (this.strikeFlashTimer > 0) {
+      this.strikeFlashTimer = Math.max(0, this.strikeFlashTimer - dt);
+      this.strikeFlashLight.intensity = (this.strikeFlashTimer / 1.1) * 16;
+    } else {
+      this.strikeFlashLight.intensity = 0;
+    }
+
     if (this.nukeWitness) {
       this.nukeWitness.timerSec = Math.max(0, this.nukeWitness.timerSec - dt);
       if (this.nukeWitness.timerSec <= 0) {
         this.nukeWitness = null;
+      }
+    }
+    if (this.strikeWitness) {
+      this.strikeWitness.timerSec = Math.max(0, this.strikeWitness.timerSec - dt);
+      if (this.strikeWitness.timerSec <= 0) {
+        this.strikeWitness = null;
       }
     }
 
@@ -865,7 +924,9 @@ export class SubmarineSceneController {
         ? snapshot.projectiles.find((pr) => pr.id === snapshot.followedProjectileId)
         : undefined;
       const showTracked =
-        tracked && (!this.nukeWitness || tracked.weaponType === 'trident_nuke');
+        tracked &&
+        !this.strikeWitness &&
+        (!this.nukeWitness || tracked.weaponType === 'trident_nuke');
       if (showTracked && tracked) {
         const wHdg = THREE.MathUtils.degToRad(tracked.headingDeg);
         const wPitch = THREE.MathUtils.degToRad(tracked.pitchDeg);
@@ -910,6 +971,22 @@ export class SubmarineSceneController {
           );
           this.camera.lookAt(wPos.x, wPos.y + 240, wPos.z);
         }
+      } else if (this.strikeWitness) {
+        // Dramatic Ship Destruction Kill-Cam: 3/4 sweeping standoff framing fireballs, geysers, secondary blasts & sinking hull!
+        const sPos = this.strikeWitness.pos;
+        const elapsed = this.strikeWitness.maxTimerSec - this.strikeWitness.timerSec;
+        const sweep = 0.55 + elapsed * 0.26;
+        const standoff = isSpace ? 155 : 175;
+        const camDir = this.strikeWitness.outwardDir
+          .clone()
+          .applyAxisAngle(new THREE.Vector3(0, 1, 0), sweep);
+        const camY = isSpace ? sPos.y + 34 : Math.max(28, sPos.y + 38);
+        this.camera.position.set(
+          sPos.x + camDir.x * standoff,
+          camY,
+          sPos.z + camDir.z * standoff,
+        );
+        this.camera.lookAt(sPos.x, isSpace ? sPos.y + 4 : Math.max(4, sPos.y + 8), sPos.z);
       } else {
         this.updateOrbitCamera(playerWorldPos, playerHeadingRad);
       }
