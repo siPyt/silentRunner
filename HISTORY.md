@@ -1,5 +1,14 @@
 # Project Version History — Silent Running
 
+## `2026.11.28-00002` — 2026-11-28
+- **Summary**: Fixed Space Mode 3D missile & Quantum Torpedo homing/collision across orbital altitudes and completed the `pmndrs/postprocessing` + `n8ao` SSAO, NASA 2K texture, Poly Haven HDRI, volumetric GLSL VFX, and Draco `.glb` asset override upgrade.
+- **Deliverables**:
+  - Full 3D vector homing, active seeker auto-acquisition, and swept anti-tunneling segment collision in `src/game/weapons.ts`, `src/game/ai.ts`, and `src/game/GameWorldEngine.ts`.
+  - `pmndrs/postprocessing` + `n8ao` (`N8AOPostPass` SSAO, `SMAAEffect`, mipmap `BloomEffect`, ACES Filmic) in `src/game/renderer/SubmarineSceneController.ts`.
+  - Real 2K NASA planetary maps, Saturn radial alpha rings, `waternormals.jpg`, and Poly Haven `.hdr` PBR lighting in `OceanEnvironment.ts` and `SpaceEnvironment.ts`.
+  - GPU volumetric FBM GLSL billboard shaders in `EffectsManager.ts` and Draco `.glb`/`.gltf` model override pipeline in `ModelAssetLoader.ts`.
+  - 18/18 passing Vitest unit, integration, UI, and performance tests + synced iOS/Android Capacitor projects.
+
 ## `2026.11.28-00001` — 2026-11-28
 - **Summary**: Initial end-to-end architecture, implementation, testing, Capacitor iOS/Android generation, and Vercel cloud configuration for **Silent Running**.
 - **Deliverables**:

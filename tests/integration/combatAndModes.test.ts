@@ -192,7 +192,7 @@ describe('Weapons, Open World DEFCON Escalation, Sandbox & WW3 Campaign (Integra
     const engine = new GameWorldEngine({
       domain: 'space',
       mode: 'open_world',
-      sectorId: 'saturn_titan',
+      theaterId: 'saturn_titan',
       subClassId: 'seawolf',
       upgrades: {
         hullCoatingLevel: 1,
