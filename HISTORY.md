@@ -1,5 +1,13 @@
 # Project Version History — Silent Running
 
+## `2026.11.29-00007` — 2026-11-29
+- **Summary**: Replaced Naval "Cloak" with *Hunt for Red October*-style MHD Caterpillar Drive (keeping optical Phase-Cloak exclusive to Space Mode); built the Crash Dive-style Real-World Global Ocean Navigation Chart (`WorldOceanGlobeMap.tsx` & `worldGlobeData.ts`) spanning the Atlantic, Great Britain, English Channel, France (Brest/Cherbourg/Bay of Biscay), GIUK, Norway, Med, Gulf & Pacific for both `real_world` and `open_world` modes; boosted 3D submarine night/storm/underwater visibility with a 3-point camera-relative rim/key/fill rig & NATO formation strips; fixed all 8 Space Mode nuclear missile rendering/guidance/camera issues; and configured the full **Vercel Edge CDN + Capacitor 64-Bit + 64-Bit RGBA16F (`HalfFloatType`) 8x MSAA + Logarithmic Depth + 4K Shadows + Optical Lensflare + CAS Sharpening** pipeline.
+- **Deliverables**:
+  - `vercel.json`, `vite.config.ts`, `android/app/build.gradle`, `public/assets/draco/*`, `public/assets/env/*`, `src/game/renderer/ModelAssetLoader.ts`.
+  - `src/game/data/worldGlobeData.ts`, `src/components/WorldOceanGlobeMap.tsx`, `src/game/data/theatersAndMissions.ts`, `src/game/GameWorldEngine.ts`, `src/components/CommandCenterPage.tsx`, `src/components/CombatArenaPage.tsx`, `src/components/ModernCrashDiveControls.tsx`, `src/components/HeroShowroom3D.tsx`.
+  - `src/game/renderer/SubmarineSceneController.ts`, `OceanEnvironment.ts`, `SpaceEnvironment.ts`, `NavalModels.ts`, `SpaceModels.ts`, `EffectsManager.ts`, `GrittyPbrTextureVault.ts`.
+  - `unity/Assets/Scripts/Core/GameTypesAndData.cs`, `SilentRunningSimEngine.cs`, `HdrpEnvironmentDirector.cs`, `SilentRunningMasterController.cs`.
+
 ## `2026.11.29-00006` — 2026-11-29
 - **Summary**: Overhauled 3D graphics to heavy-metallic PBR photorealism (anisotropic brushed gunmetal-titanium armor, heat-blued iridescent Epstein nozzles, gold-Kapton cryo-trench, GPU-baked HDR orbital reflection probe, opaque-first N8AO crevice occlusion, 135k-tri 3D Gerstner ocean, raymarched volumetric cloud sky, Earth day/night terminator, shadowed Saturn rings, Airy-disk stars, and live 3D Command Center showroom) AND implemented permanent Stealth Cloak (auto-decloaks on weapons fire; re-cloaking in time breaks incoming missile/torpedo locks) + realistic Classified VLF EAM / Tightbeam Orders (named contraband cargo interdiction & 2.65 km close-approach nuclear city/colony strikes) across Naval & Space modes.
 - **Deliverables**:

@@ -1,8 +1,34 @@
 import * as THREE from 'three';
+import { Lensflare, LensflareElement } from 'three/examples/jsm/objects/Lensflare.js';
 import type { PlanetVisualConfig, TheaterSector, Vec3 } from '@/types/game';
 
 const texLoader = new THREE.TextureLoader();
 const spaceTexCache = new Map<string, THREE.Texture>();
+let cachedSolarFlareTex: THREE.DataTexture | null = null;
+
+function getSolarFlareTexture(): THREE.DataTexture {
+  if (cachedSolarFlareTex) return cachedSolarFlareTex;
+  const s = 128;
+  const data = new Uint8Array(s * s * 4);
+  for (let y = 0; y < s; y++) {
+    const ny = (y / (s - 1)) * 2 - 1;
+    for (let x = 0; x < s; x++) {
+      const nx = (x / (s - 1)) * 2 - 1;
+      const r = Math.hypot(nx, ny);
+      const v = Math.max(0, 1 - r);
+      const glow = Math.pow(v, 2.8);
+      const o = (y * s + x) * 4;
+      data[o] = 255;
+      data[o + 1] = Math.round(235 * glow + 20 * v);
+      data[o + 2] = Math.round(195 * glow);
+      data[o + 3] = Math.round(glow * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, s, s, THREE.RGBAFormat);
+  tex.needsUpdate = true;
+  cachedSolarFlareTex = tex;
+  return tex;
+}
 
 function loadCachedTexture(path: string, srgb = true): THREE.Texture {
   const existing = spaceTexCache.get(path);
@@ -11,7 +37,7 @@ function loadCachedTexture(path: string, srgb = true): THREE.Texture {
   if (srgb) {
     tex.colorSpace = THREE.SRGBColorSpace;
   }
-  tex.anisotropy = 8;
+  tex.anisotropy = 16;
   spaceTexCache.set(path, tex);
   return tex;
 }
@@ -71,10 +97,10 @@ export class SpaceEnvironment {
       this.loadSpaceHdri();
     }
 
-    // Stark Vacuum Solar Key Light + Planetary Albedo Bounce + Warm Nebula Rim
+    // Stark Vacuum Solar Key Light (4096x4096 4K Shadows) + Optical Lensflare + Planetary Albedo Bounce
     this.sunLight = new THREE.DirectionalLight(0xfffcf5, 5.4);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(4096, 4096);
     this.sunLight.shadow.camera.near = 8;
     this.sunLight.shadow.camera.far = 650;
     const d = 72;
@@ -83,6 +109,13 @@ export class SpaceEnvironment {
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.bias = -0.00035;
+
+    const lensflare = new Lensflare();
+    const flareTex = getSolarFlareTexture();
+    lensflare.addElement(new LensflareElement(flareTex, 260, 0, new THREE.Color(0xfff7ed)));
+    lensflare.addElement(new LensflareElement(flareTex, 68, 0.45, new THREE.Color(0x38bdf8)));
+    lensflare.addElement(new LensflareElement(flareTex, 95, 0.72, new THREE.Color(0xfbbf24)));
+    this.sunLight.add(lensflare);
 
     this.rimLight = new THREE.DirectionalLight(0x6ba4d9, 1.35);
     this.rimLight.position.set(-250, -120, 220);
@@ -111,13 +144,17 @@ export class SpaceEnvironment {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
         varying vec2 vUv;
         void main() {
           vUv = uv * 2.0 - 1.0;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          #include <logdepthbuf_vertex>
         }
       `,
       fragmentShader: /* glsl */ `
+        #include <logdepthbuf_pars_fragment>
         varying vec2 vUv;
         void main() {
           float r = length(vUv);
@@ -128,6 +165,7 @@ export class SpaceEnvironment {
           float diagStreak = exp(-abs(vUv.x - vUv.y) * 55.0) * exp(-r * 4.0) * 0.25;
           float intensity = core + corona + anamorphic + diagStreak;
           vec3 col = mix(vec3(1.0, 0.76, 0.44), vec3(1.0, 0.99, 0.96), clamp(core, 0.0, 1.0));
+          #include <logdepthbuf_fragment>
           gl_FragColor = vec4(col * intensity, clamp(intensity, 0.0, 1.0));
         }
       `,
@@ -170,6 +208,8 @@ export class SpaceEnvironment {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
         attribute vec3 aColor;
         attribute float aSize;
         varying vec3 vCol;
@@ -177,9 +217,11 @@ export class SpaceEnvironment {
           vCol = aColor;
           gl_PointSize = aSize;
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          #include <logdepthbuf_vertex>
         }
       `,
       fragmentShader: /* glsl */ `
+        #include <logdepthbuf_pars_fragment>
         varying vec3 vCol;
         void main() {
           vec2 p = gl_PointCoord * 2.0 - 1.0;
@@ -188,6 +230,7 @@ export class SpaceEnvironment {
           float airy = exp(-r2 * 5.8);
           float crossSpike = (exp(-abs(p.x) * 14.0) + exp(-abs(p.y) * 14.0)) * exp(-r2 * 2.5) * 0.22;
           float a = clamp(airy + crossSpike, 0.0, 1.0);
+          #include <logdepthbuf_fragment>
           gl_FragColor = vec4(vCol * (airy * 1.4 + crossSpike), a);
         }
       `,
@@ -254,18 +297,23 @@ export class SpaceEnvironment {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
         void main() {
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = clamp(65.0 / max(1.0, -mv.z), 1.0, 4.0);
           gl_Position = projectionMatrix * mv;
+          #include <logdepthbuf_vertex>
         }
       `,
       fragmentShader: /* glsl */ `
+        #include <logdepthbuf_pars_fragment>
         void main() {
           vec2 p = gl_PointCoord * 2.0 - 1.0;
           float r2 = dot(p, p);
           if (r2 > 1.0) discard;
           float a = exp(-r2 * 4.5) * 0.28;
+          #include <logdepthbuf_fragment>
           gl_FragColor = vec4(0.75, 0.86, 0.98, a);
         }
       `,
@@ -367,6 +415,8 @@ export class SpaceEnvironment {
         uSunDir: { value: this.sunDir },
       },
       vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
         varying vec2 vUv;
         varying vec3 vNormalW;
         varying vec3 vWorldPos;
@@ -376,9 +426,11 @@ export class SpaceEnvironment {
           vWorldPos = wp.xyz;
           vNormalW = normalize(mat3(modelMatrix) * normal);
           gl_Position = projectionMatrix * viewMatrix * wp;
+          #include <logdepthbuf_vertex>
         }
       `,
       fragmentShader: /* glsl */ `
+        #include <logdepthbuf_pars_fragment>
         uniform sampler2D uDayMap;
         uniform sampler2D uNightMap;
         uniform sampler2D uNormalMap;
@@ -418,6 +470,7 @@ export class SpaceEnvironment {
             atmoScatter +
             sunsetTerminator;
 
+          #include <logdepthbuf_fragment>
           gl_FragColor = vec4(finalCol, 1.0);
         }
       `,
@@ -509,15 +562,19 @@ export class SpaceEnvironment {
           uSunDir: { value: this.sunDir },
         },
         vertexShader: /* glsl */ `
+          #include <common>
+          #include <logdepthbuf_pars_vertex>
           varying vec3 vNormalView;
           varying vec3 vNormalW;
           void main() {
             vNormalView = normalize(normalMatrix * normal);
             vNormalW = normalize(mat3(modelMatrix) * normal);
             gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            #include <logdepthbuf_vertex>
           }
         `,
         fragmentShader: /* glsl */ `
+          #include <logdepthbuf_pars_fragment>
           uniform vec3 uAtmoColor;
           uniform vec3 uSunDir;
           varying vec3 vNormalView;
@@ -525,6 +582,7 @@ export class SpaceEnvironment {
           void main() {
             float rim = pow(0.66 - dot(vNormalView, vec3(0.0, 0.0, 1.0)), 3.4);
             float sunLit = smoothstep(-0.35, 0.55, dot(-vNormalW, normalize(uSunDir)));
+            #include <logdepthbuf_fragment>
             gl_FragColor = vec4(uAtmoColor * sunLit, clamp(rim * sunLit * 0.92, 0.0, 0.88));
           }
         `,
@@ -562,6 +620,8 @@ export class SpaceEnvironment {
           uOpacity: { value: pv.planetName === 'Saturn' ? 0.95 : 0.45 },
         },
         vertexShader: /* glsl */ `
+          #include <common>
+          #include <logdepthbuf_pars_vertex>
           varying vec2 vUv;
           varying vec3 vWorldPos;
           void main() {
@@ -569,9 +629,11 @@ export class SpaceEnvironment {
             vec4 wp = modelMatrix * vec4(position, 1.0);
             vWorldPos = wp.xyz;
             gl_Position = projectionMatrix * viewMatrix * wp;
+            #include <logdepthbuf_vertex>
           }
         `,
         fragmentShader: /* glsl */ `
+          #include <logdepthbuf_pars_fragment>
           uniform sampler2D uRingTex;
           uniform vec3 uTint;
           uniform vec3 uPlanetCenter;
@@ -596,6 +658,7 @@ export class SpaceEnvironment {
               : 1.0;
 
             vec3 col = texel.rgb * uTint * (0.06 + 0.94 * shadow);
+            #include <logdepthbuf_fragment>
             gl_FragColor = vec4(col, alpha);
           }
         `,
@@ -623,6 +686,8 @@ export class SpaceEnvironment {
           uSunDir: { value: this.sunDir },
         },
         vertexShader: /* glsl */ `
+          #include <common>
+          #include <logdepthbuf_pars_vertex>
           varying vec2 vUv;
           varying vec3 vNormalW;
           varying vec3 vLocalDir;
@@ -631,9 +696,11 @@ export class SpaceEnvironment {
             vLocalDir = normalize(position);
             vNormalW = normalize(mat3(modelMatrix) * normal);
             gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            #include <logdepthbuf_vertex>
           }
         `,
         fragmentShader: /* glsl */ `
+          #include <logdepthbuf_pars_fragment>
           uniform sampler2D uMoonTex;
           uniform vec3 uTint;
           uniform vec3 uSunDir;
@@ -661,6 +728,7 @@ export class SpaceEnvironment {
             vec3 colonyGlow = vec3(1.35, 0.88, 0.38) * microDot * colonyPatch * (1.15 - diff * 0.55);
 
             vec3 col = regolith * (0.025 + diff * 1.12) + colonyGlow;
+            #include <logdepthbuf_fragment>
             gl_FragColor = vec4(col, 1.0);
           }
         `,
@@ -770,13 +838,17 @@ export class SpaceEnvironment {
         uMaxTheta: { value: capAngularRadius },
       },
       vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
         varying vec3 vLocalPos;
         void main() {
           vLocalPos = normalize(position);
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          #include <logdepthbuf_vertex>
         }
       `,
       fragmentShader: /* glsl */ `
+        #include <logdepthbuf_pars_fragment>
         uniform float uMaxTheta;
         varying vec3 vLocalPos;
 
@@ -803,6 +875,7 @@ export class SpaceEnvironment {
           vec3 darkScorch = vec3(0.75, 0.12, 0.02) * smoothstep(1.0, 0.25, r) * 0.45;
           float alpha = clamp((core + calderaRim * 0.85 + ejecta * 0.7) * (1.0 - r), 0.0, 0.96);
           if (alpha < 0.01) discard;
+          #include <logdepthbuf_fragment>
           gl_FragColor = vec4(whiteCore + moltenRing + darkScorch, alpha);
         }
       `,

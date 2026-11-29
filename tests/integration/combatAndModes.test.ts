@@ -447,7 +447,8 @@ describe('Weapons, Open World DEFCON Escalation, Sandbox & WW3 Campaign (Integra
       },
     });
     const nSnap = navalEngine.getSnapshot();
-    expect(nSnap.player.cloaked).toBe(true);
+    expect(nSnap.player.caterpillarDrive).toBe(true);
+    expect(nSnap.player.cloaked).toBe(false);
     expect(nSnap.activeOrder?.kind).toBe('hunt_cargo');
 
     // 1. Complete Cargo Interdiction Order
@@ -498,5 +499,105 @@ describe('Weapons, Open World DEFCON Escalation, Sandbox & WW3 Campaign (Integra
     }
     expect(targetCity.destroyed).toBe(true);
     expect(nSnap.ordersCompleted).toBe(2);
+  });
+
+  it('runs Naval MHD Caterpillar Drive undetectably with zero cavitation, drops on weapon fire, and breaks torpedo sonar lock on re-engage', () => {
+    const engine = new GameWorldEngine({
+      domain: 'naval',
+      mode: 'real_world',
+      subClassId: 'seawolf',
+      upgrades: {
+        hullCoatingLevel: 1,
+        propulsorLevel: 1,
+        sonarArrayLevel: 1,
+        weaponsBayLevel: 1,
+      },
+    });
+    const snap = engine.getSnapshot();
+    expect(snap.player.cloaked).toBe(false);
+    expect(snap.player.caterpillarDrive).toBe(true);
+
+    snap.vessels = [];
+    engine.spawnSandboxVessel('akula_ssn', 1);
+    const enemySub = snap.vessels[0]!;
+    enemySub.position = { x: 0, y: -45, z: -1150 };
+    enemySub.depthMeters = 45;
+    enemySub.fireCooldownSec = 0;
+    enemySub.hull = 9999;
+
+    // Cruise at FLANK on MHD Caterpillar Drive for 60s -> zero cavitation & zero enemy torpedoes!
+    engine.setThrottle('FLANK');
+    for (let i = 0; i < 600; i++) {
+      engine.step(0.1);
+    }
+    expect(snap.player.caterpillarDrive).toBe(true);
+    expect(snap.player.cloaked).toBe(false);
+    expect(snap.player.cavitating).toBe(false);
+    expect(snap.projectiles.some((pr) => pr.ownerId !== 'player')).toBe(false);
+
+    // Firing Mk-48 torpedo creates shutter transient -> drops Caterpillar Drive & alerts Akula to fire back!
+    enemySub.position = {
+      x: snap.player.position.x,
+      y: -45,
+      z: snap.player.position.z - 1150,
+    };
+    engine.selectTarget(enemySub.id);
+    expect(engine.fireTorpedo()).not.toBeNull();
+    expect(snap.player.caterpillarDrive).toBe(false);
+    expect(snap.player.cloakCooldownSec).toBeCloseTo(3.2, 1);
+
+    for (let i = 0; i < 20; i++) {
+      engine.step(0.1);
+    }
+    expect(snap.projectiles.some((pr) => pr.ownerId !== 'player')).toBe(true);
+
+    // Wait past 3.2s shutter transient and re-engage Caterpillar Drive to break acoustic torpedo lock!
+    for (let i = 0; i < 16; i++) {
+      engine.step(0.1);
+    }
+    expect(engine.toggleCaterpillarDrive()).toBe(true);
+
+    for (let i = 0; i < 260; i++) {
+      engine.step(0.1);
+      if (!snap.projectiles.some((pr) => pr.ownerId !== 'player')) break;
+    }
+    expect(snap.player.hullIntegrity).toBe(snap.player.maxHullIntegrity);
+  });
+
+  it('traverses Real-World Global Oceans from Mid-Atlantic across Britain, English Channel, and Bay of Biscay (France)', () => {
+    const engine = new GameWorldEngine({
+      domain: 'naval',
+      mode: 'real_world',
+      initialLat: 51.4,
+      initialLon: -24.5, // Mid-Atlantic Convoy Corridor
+      subClassId: 'astute',
+      upgrades: {
+        hullCoatingLevel: 1,
+        propulsorLevel: 1,
+        sonarArrayLevel: 1,
+        weaponsBayLevel: 1,
+      },
+    });
+    const snap = engine.getSnapshot();
+    expect(snap.sector.id).toBe('north_atlantic_convoy');
+
+    // 1. Plot Crash Dive ocean course into the English Channel between Portsmouth (Britain) & Cherbourg (France)
+    const course = engine.plotGlobalCourse(50.18, -1.45, 'English Channel');
+    expect(course.distanceNm).toBeGreaterThan(500);
+
+    for (let step = 0; step < 80; step++) {
+      const res = engine.stepGlobalChartTransit(45);
+      if (res.arrivedWaypoint || res.interceptedConvoy) break;
+    }
+
+    // Relocate directly to Bay of Biscay off Brest, France and verify French strategic ports load!
+    engine.relocateToGlobalCoordinates(47.45, -4.85, 'Off Brest, France');
+    expect(snap.sector.id).toBe('bay_of_biscay');
+    expect(snap.landTargets.some((lt) => lt.name.includes('Brest'))).toBe(true);
+
+    // Intercept a live global convoy directly from the World Chart!
+    const targetConvoy = snap.globe.globalConvoys[0]!;
+    expect(engine.interceptGlobalConvoy(targetConvoy.id)).toBe(true);
+    expect(snap.vessels.length).toBeGreaterThanOrEqual(3);
   });
 });

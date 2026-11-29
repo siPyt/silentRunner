@@ -167,6 +167,49 @@ function getFlightDeckTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+let cachedVesselAoTex: THREE.DataTexture | null = null;
+function getSoftContactAoTexture(): THREE.DataTexture {
+  if (cachedVesselAoTex) return cachedVesselAoTex;
+  const s = 64;
+  const data = new Uint8Array(s * s * 4);
+  for (let y = 0; y < s; y++) {
+    const ny = (y / (s - 1)) * 2 - 1;
+    for (let x = 0; x < s; x++) {
+      const nx = (x / (s - 1)) * 2 - 1;
+      const d = Math.hypot(nx, ny);
+      const alpha = Math.max(0, 1 - d) ** 1.85;
+      const o = (y * s + x) * 4;
+      data[o] = 2;
+      data[o + 1] = 8;
+      data[o + 2] = 16;
+      data[o + 3] = Math.round(alpha * 145);
+    }
+  }
+  const tex = new THREE.DataTexture(data, s, s, THREE.RGBAFormat);
+  tex.needsUpdate = true;
+  cachedVesselAoTex = tex;
+  return tex;
+}
+
+function attachSurfaceContactAoDecal(root: THREE.Group, beam: number, length: number): void {
+  const aoGeo = new THREE.PlaneGeometry(beam * 1.85, length * 1.22);
+  aoGeo.rotateX(-Math.PI / 2);
+  const aoMesh = new THREE.Mesh(
+    aoGeo,
+    new THREE.MeshBasicMaterial({
+      map: getSoftContactAoTexture(),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    }),
+  );
+  aoMesh.position.y = 0.08;
+  aoMesh.castShadow = false;
+  aoMesh.receiveShadow = false;
+  root.add(aoMesh);
+}
+
 function enableMeshShadows(group: THREE.Object3D): void {
   group.traverse((child) => {
     if ((child as THREE.Mesh).isMesh) {
@@ -1337,6 +1380,8 @@ export function buildVesselMesh(blueprintId: VesselBlueprintId): VesselRig {
         hangar,
         heliGroup,
       );
+      attachSurfaceContactAoDecal(root, 12.5 * scale, 98 * scale);
+      enableMeshShadows(root);
       return { root, radarSpinner, heliRotor };
     }
   }

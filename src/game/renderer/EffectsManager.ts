@@ -24,10 +24,13 @@ interface ExpandingRing {
 }
 
 const BILLBOARD_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
   varying vec2 vUv;
   void main() {
     vUv = uv;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    #include <logdepthbuf_vertex>
   }
 `;
 
@@ -37,6 +40,7 @@ const BILLBOARD_VERT = /* glsl */ `
  * Shared GLSL source allows Three.js to compile the WebGLProgram once and share it across all puffs.
  */
 const VOLUMETRIC_PUFF_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
   uniform float uAgeNorm;
   uniform float uSeed;
   uniform float uOpacity;
@@ -138,6 +142,7 @@ const VOLUMETRIC_PUFF_FRAG = /* glsl */ `
     }
 
     if (alpha < 0.008) discard;
+    #include <logdepthbuf_fragment>
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -146,6 +151,7 @@ const VOLUMETRIC_PUFF_FRAG = /* glsl */ `
  * Volumetric towering water geyser & VLS missile broach spray shader.
  */
 const VOLUMETRIC_PLUME_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
   uniform float uAgeNorm;
   uniform float uSeed;
   uniform float uOpacity;
@@ -198,6 +204,7 @@ const VOLUMETRIC_PLUME_FRAG = /* glsl */ `
     vec3 deepSpray = vec3(0.68, 0.85, 0.95);
     vec3 sunlitFoam = vec3(0.97, 0.99, 1.0);
     vec3 col = mix(deepSpray, sunlitFoam, clamp(streak * 0.85 + y * 0.35, 0.0, 1.0));
+    #include <logdepthbuf_fragment>
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -206,6 +213,7 @@ const VOLUMETRIC_PLUME_FRAG = /* glsl */ `
  * Lacy aerated Kelvin surface wake & shockwave ring shaders.
  */
 const WAKE_FOAM_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
   uniform float uAgeNorm;
   uniform float uSeed;
   uniform float uOpacity;
@@ -242,11 +250,13 @@ const WAKE_FOAM_FRAG = /* glsl */ `
     if (alpha < 0.008) discard;
 
     vec3 foamCol = mix(vec3(0.72, 0.90, 0.98), vec3(0.96, 0.99, 1.0), lacy);
+    #include <logdepthbuf_fragment>
     gl_FragColor = vec4(foamCol, alpha);
   }
 `;
 
 const SONAR_RING_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
   uniform float uAgeNorm;
   uniform vec3 uColor;
   varying vec2 vUv;
@@ -261,6 +271,7 @@ const SONAR_RING_FRAG = /* glsl */ `
     float alpha = band * (1.0 - uAgeNorm) * 0.78;
     if (alpha < 0.006) discard;
 
+    #include <logdepthbuf_fragment>
     gl_FragColor = vec4(uColor * 1.35, alpha);
   }
 `;

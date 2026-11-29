@@ -45,7 +45,7 @@ class ModelAssetOverrideService {
     if (this.gltfLoader) return this.gltfLoader;
     const loader = new GLTFLoader();
     const draco = new DRACOLoader();
-    draco.setDecoderPath(dracoPath ?? '/models/draco/');
+    draco.setDecoderPath(dracoPath ?? '/assets/draco/');
     loader.setDRACOLoader(draco);
     this.gltfLoader = loader;
     return loader;

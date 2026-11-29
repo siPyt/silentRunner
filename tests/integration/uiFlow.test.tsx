@@ -88,6 +88,10 @@ describe('Full UI & 3D Model Verification — Naval Ocean & Solar System Cloakin
     fireEvent.click(screen.getByText('SONAR MAP'));
     expect(screen.getByText(/AN\/BQQ-10 SONAR PLOT/i)).toBeTruthy();
 
+    fireEvent.click(screen.getByText(/WORLD MAP/i));
+    expect(screen.getByText(/REAL-WORLD GLOBAL NAVAL CHART/i)).toBeTruthy();
+    fireEvent.click(screen.getByText(/3D BATTLE STATIONS/i));
+
     fireEvent.click(screen.getByText('EXTRACT'));
     fireEvent.click(screen.getByText('RETURN TO NAVAL COMMAND'));
 

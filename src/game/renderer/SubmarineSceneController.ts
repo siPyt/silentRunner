@@ -1,20 +1,9 @@
-import { N8AOPostPass } from 'n8ao';
-import {
-  BlendFunction,
-  BloomEffect,
-  BrightnessContrastEffect,
-  EffectComposer,
-  EffectPass,
-  HueSaturationEffect,
-  NoiseEffect,
-  RenderPass,
-  SMAAEffect,
-  SMAAPreset,
-  ToneMappingEffect,
-  ToneMappingMode,
-  VignetteEffect,
-} from 'postprocessing';
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { EffectsManager } from '@/game/renderer/EffectsManager';
 import { modelAssetLoader } from '@/game/renderer/ModelAssetLoader';
 import {
@@ -59,18 +48,64 @@ export interface ProjectedVesselMarker {
   onScreen: boolean;
 }
 
+const CAS_SHARPEN_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uTexel: { value: new THREE.Vector2(1 / 1920, 1 / 1080) },
+    uSharpness: { value: 0.42 },
+    uFlir: { value: 0.0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform vec2 uTexel;
+    uniform float uSharpness;
+    uniform float uFlir;
+    varying vec2 vUv;
+
+    void main() {
+      // 5-Tap Contrast-Adaptive Sharpening (CAS) Neighborhood Filter (Zero SMAA Blur!)
+      vec4 center = texture2D(tDiffuse, vUv);
+      vec3 c = center.rgb;
+      vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, -uTexel.y)).rgb;
+      vec3 s = texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb;
+      vec3 w = texture2D(tDiffuse, vUv + vec2(-uTexel.x, 0.0)).rgb;
+      vec3 e = texture2D(tDiffuse, vUv + vec2(uTexel.x, 0.0)).rgb;
+
+      vec3 minCol = min(c, min(min(n, s), min(w, e)));
+      vec3 maxCol = max(c, max(max(n, s), max(w, e)));
+      vec3 contrastAmp = clamp(min(minCol, 1.0 - maxCol) / max(maxCol, vec3(0.0001)), 0.0, 1.0);
+      vec3 weight = -sqrt(contrastAmp) * mix(0.125, 0.20, uSharpness);
+      vec3 casOut = clamp((c + (n + s + w + e) * weight) / (1.0 + 4.0 * weight), 0.0, 1.0);
+
+      if (uFlir > 0.5) {
+        float luma = dot(casOut, vec3(0.299, 0.587, 0.114));
+        float hot = clamp((luma - 0.10) * 1.48, 0.0, 1.0);
+        casOut = mix(vec3(0.02, 0.08, 0.05), vec3(0.88, 1.0, 0.92), pow(hot, 0.82));
+      }
+
+      gl_FragColor = vec4(casOut, center.a);
+    }
+  `,
+};
+
 /**
- * Coordinates the Three.js WebGL scene, real-time PCFSoftShadowMap shadows,
- * pmndrs/postprocessing + N8AO Screen-Space Ambient Occlusion + SMAA + Mipmap Bloom + ACES Filmic,
- * Naval Ocean vs. Deep-Space Solar System environments, GLB overrides, and 3D tap-to-lock reticles.
+ * Coordinates the 64-Bit HDR (RGBA16F HalfFloatType) + 8x Hardware MSAA + Logarithmic Depth
+ * + 4096x4096 PCFSoftShadowMap + UnrealBloomPass (threshold 0.92) + ACES Filmic OutputPass
+ * + Contrast-Adaptive Sharpening (CAS) WebGL2 rendering pipeline.
  */
 export class SubmarineSceneController {
   private renderer: THREE.WebGLRenderer;
+  private hdrTarget: THREE.WebGLRenderTarget;
   private composer: EffectComposer;
-  private n8aoPass: N8AOPostPass;
-  private colorGradeEffect: HueSaturationEffect;
-  private contrastEffect: BrightnessContrastEffect;
-  private filmGrainEffect: NoiseEffect;
+  private bloomPass: UnrealBloomPass;
+  private casPass: ShaderPass;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private ocean: OceanEnvironment | null = null;
@@ -130,73 +165,56 @@ export class SubmarineSceneController {
 
     const initW = Math.max(1, container.clientWidth || window.innerWidth || 800);
     const initH = Math.max(1, container.clientHeight || window.innerHeight || 600);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(44, initW / initH, 0.5, 18000);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: false,
-      stencil: false,
-      depth: true,
+      antialias: true,
+      precision: 'highp',
+      logarithmicDepthBuffer: true, // Eliminates Z-fighting across huge open-world ocean & orbital distances
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(initW, initH);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = domain === 'space' ? 1.18 : 1.08;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.NoToneMapping;
-    this.renderer.toneMappingExposure = domain === 'space' ? 1.18 : 1.06;
     container.appendChild(this.renderer.domElement);
 
-    this.composer = new EffectComposer(this.renderer, {
-      frameBufferType: THREE.HalfFloatType,
+    // 64-Bit Floating-Point Multi-Sampled RenderTarget (RGBA16F + up to 8x Hardware MSAA)
+    const maxSamples = Math.min(8, this.renderer.capabilities.maxSamples || 4);
+    const pixelW = Math.max(1, Math.floor(initW * dpr));
+    const pixelH = Math.max(1, Math.floor(initH * dpr));
+    this.hdrTarget = new THREE.WebGLRenderTarget(pixelW, pixelH, {
+      type: THREE.HalfFloatType, // 16-bit float x 4 RGBA = 64-bit HDR per pixel
+      format: THREE.RGBAFormat,
+      colorSpace: THREE.LinearSRGBColorSpace,
+      samples: maxSamples,
     });
+
+    this.composer = new EffectComposer(this.renderer, this.hdrTarget);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(initW, initH);
+
     this.composer.addPass(new RenderPass(this.scene, this.camera));
 
-    this.n8aoPass = new N8AOPostPass(this.scene, this.camera, initW, initH);
-    this.n8aoPass.setQualityMode('Medium');
-    this.n8aoPass.configuration.halfRes = true;
-    this.n8aoPass.configuration.aoRadius = domain === 'space' ? 2.8 : 4.2;
-    this.n8aoPass.configuration.distanceFalloff = 1.0;
-    this.n8aoPass.configuration.intensity = domain === 'space' ? 2.8 : 2.6;
-    this.composer.addPass(this.n8aoPass);
-
-    const bloomEffect = new BloomEffect({
-      intensity: domain === 'space' ? 0.88 : 0.48,
-      luminanceThreshold: 0.88,
-      luminanceSmoothing: 0.22,
-      mipmapBlur: true,
-    });
-    this.colorGradeEffect = new HueSaturationEffect({
-      hue: 0.0,
-      saturation: domain === 'space' ? -0.04 : -0.16,
-    });
-    this.contrastEffect = new BrightnessContrastEffect({
-      brightness: -0.01,
-      contrast: 0.16,
-    });
-    this.filmGrainEffect = new NoiseEffect({
-      blendFunction: BlendFunction.OVERLAY,
-      premultiply: true,
-    });
-    this.filmGrainEffect.blendMode.opacity.value = 0.055;
-
-    const smaaEffect = new SMAAEffect({ preset: SMAAPreset.HIGH });
-    const vignetteEffect = new VignetteEffect({ darkness: 0.36, offset: 0.34 });
-    const toneMappingEffect = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
-
-    this.composer.addPass(
-      new EffectPass(
-        this.camera,
-        bloomEffect,
-        this.colorGradeEffect,
-        this.contrastEffect,
-        this.filmGrainEffect,
-        smaaEffect,
-        vignetteEffect,
-        toneMappingEffect,
-      ),
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(pixelW, pixelH),
+      domain === 'space' ? 0.44 : 0.34,
+      0.28,
+      0.92,
     );
+    this.composer.addPass(this.bloomPass);
+
+    this.composer.addPass(new OutputPass());
+
+    this.casPass = new ShaderPass(CAS_SHARPEN_SHADER);
+    (this.casPass.uniforms.uTexel!.value as THREE.Vector2).set(1 / pixelW, 1 / pixelH);
+    this.casPass.uniforms.uSharpness!.value = 0.42;
+    this.composer.addPass(this.casPass);
 
     if (domain === 'space') {
       this.spaceEnv = new SpaceEnvironment(this.scene, this.renderer);
@@ -225,18 +243,7 @@ export class SubmarineSceneController {
   }
 
   setSensorMode(sensor: PeriscopeSensorMode): void {
-    if (sensor === 'flir' && this.viewMode === 'periscope') {
-      // AN/BVS-1 High-Contrast White-Hot FLIR Thermal Imaging!
-      this.colorGradeEffect.saturation = -0.92;
-      this.contrastEffect.contrast = 0.42;
-      this.contrastEffect.brightness = 0.06;
-      this.filmGrainEffect.blendMode.opacity.value = 0.19;
-    } else {
-      this.colorGradeEffect.saturation = this.activeDomain === 'space' ? -0.04 : -0.16;
-      this.contrastEffect.contrast = 0.16;
-      this.contrastEffect.brightness = -0.01;
-      this.filmGrainEffect.blendMode.opacity.value = 0.055;
-    }
+    this.casPass.uniforms.uFlir!.value = sensor === 'flir' && this.viewMode === 'periscope' ? 1.0 : 0.0;
   }
 
   resetOrbitBehindSub(): void {
@@ -282,11 +289,18 @@ export class SubmarineSceneController {
   private handleResize(): void {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const pixelW = Math.max(1, Math.floor(w * dpr));
+    const pixelH = Math.max(1, Math.floor(h * dpr));
+
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
-    this.n8aoPass.setSize(w, h);
+    this.bloomPass.resolution.set(pixelW, pixelH);
+    (this.casPass.uniforms.uTexel!.value as THREE.Vector2).set(1 / pixelW, 1 / pixelH);
   }
 
   private bindInputGestures(dom: HTMLCanvasElement): void {
@@ -934,7 +948,7 @@ export class SubmarineSceneController {
       );
     }
 
-    if (this.viewMode !== 'sonar') {
+    if (this.viewMode !== 'sonar' && this.viewMode !== 'world_map') {
       this.composer.render(dt);
     }
   }
@@ -1065,6 +1079,7 @@ export class SubmarineSceneController {
     this.spaceEnv?.dispose();
     this.effects.dispose();
     this.composer.dispose();
+    this.hdrTarget.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);

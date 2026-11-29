@@ -16,11 +16,17 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes('node_modules/three/examples')) {
+            return 'three-addons';
+          }
           if (id.includes('node_modules/postprocessing') || id.includes('node_modules/n8ao')) {
             return 'three-postfx';
           }
           if (id.includes('node_modules/three')) {
             return 'three-engine';
+          }
+          if (id.includes('node_modules/@capacitor')) {
+            return 'capacitor-native';
           }
           if (id.includes('node_modules/@ionic/core/components')) {
             return 'ionic-components';

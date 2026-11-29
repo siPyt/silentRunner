@@ -45,6 +45,8 @@ export const HeroShowroom3D: React.FC<HeroShowroom3DProps> = ({
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: true,
+        precision: 'highp',
+        logarithmicDepthBuffer: true,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -54,12 +56,12 @@ export const HeroShowroom3D: React.FC<HeroShowroom3DProps> = ({
     const initW = Math.max(1, container.clientWidth || 860);
     const initH = Math.max(1, container.clientHeight || 280);
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
     renderer.setSize(initW, initH);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = domain === 'space' ? 1.24 : 1.08;
+    renderer.toneMappingExposure = domain === 'space' ? 1.24 : 1.12;
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();

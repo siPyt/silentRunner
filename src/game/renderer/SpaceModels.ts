@@ -300,15 +300,19 @@ function createMachDiamondPlumeMaterial(hostile: boolean): THREE.ShaderMaterial 
       uOuterColor: { value: new THREE.Color(hostile ? 0xf97316 : 0x38bdf8) },
     },
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
       varying vec2 vUv;
       varying vec3 vNormalV;
       void main() {
         vUv = uv;
         vNormalV = normalize(normalMatrix * normal);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
+      #include <logdepthbuf_pars_fragment>
       uniform float uTime;
       uniform vec3 uCoreColor;
       uniform vec3 uOuterColor;
@@ -325,6 +329,7 @@ function createMachDiamondPlumeMaterial(hostile: boolean): THREE.ShaderMaterial 
         vec3 col = mix(uOuterColor * 1.25, uCoreColor * 2.4, coreMask) * shock;
         float alpha = pow(axial, 1.4) * edgeSoft * 0.94;
         if (alpha < 0.01) discard;
+        #include <logdepthbuf_fragment>
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -853,6 +858,8 @@ export function buildSpaceSubmarineMesh(classId: SubmarineClassId): SpaceSubRig 
       uOpacity: { value: 0 },
     },
     vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
       varying vec3 vNormalW;
       varying vec3 vViewDir;
       varying vec3 vLocal;
@@ -862,9 +869,11 @@ export function buildSpaceSubmarineMesh(classId: SubmarineClassId): SpaceSubRig 
         vNormalW = normalize(mat3(modelMatrix) * normal);
         vViewDir = normalize(cameraPosition - wp.xyz);
         gl_Position = projectionMatrix * viewMatrix * wp;
+        #include <logdepthbuf_vertex>
       }
     `,
     fragmentShader: /* glsl */ `
+      #include <logdepthbuf_pars_fragment>
       uniform float uTime;
       uniform float uOpacity;
       varying vec3 vNormalW;
@@ -889,6 +898,7 @@ export function buildSpaceSubmarineMesh(classId: SubmarineClassId): SpaceSubRig 
         float hex = hexGrid(vLocal.xz + vec2(0.0, uTime * 0.4));
         vec3 col = mix(vec3(0.08, 0.62, 0.98), vec3(0.45, 0.35, 1.0), scan);
         float alpha = clamp((fresnel * 0.85 + hex * 0.30 * scan) * uOpacity, 0.0, 0.92);
+        #include <logdepthbuf_fragment>
         gl_FragColor = vec4(col * (1.2 + fresnel * 1.4), alpha);
       }
     `,

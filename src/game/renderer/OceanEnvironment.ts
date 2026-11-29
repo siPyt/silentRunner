@@ -1,6 +1,32 @@
 import * as THREE from 'three';
+import { Lensflare, LensflareElement } from 'three/examples/jsm/objects/Lensflare.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import type { TimeOfDay, Vec3 } from '@/types/game';
+
+let cachedOceanFlareTex: THREE.DataTexture | null = null;
+function getOceanLensflareTexture(): THREE.DataTexture {
+  if (cachedOceanFlareTex) return cachedOceanFlareTex;
+  const s = 128;
+  const data = new Uint8Array(s * s * 4);
+  for (let y = 0; y < s; y++) {
+    const ny = (y / (s - 1)) * 2 - 1;
+    for (let x = 0; x < s; x++) {
+      const nx = (x / (s - 1)) * 2 - 1;
+      const r = Math.hypot(nx, ny);
+      const v = Math.max(0, 1 - r);
+      const glow = Math.pow(v, 3.0);
+      const o = (y * s + x) * 4;
+      data[o] = 255;
+      data[o + 1] = Math.round(242 * glow + 13 * v);
+      data[o + 2] = Math.round(205 * glow);
+      data[o + 3] = Math.round(glow * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, s, s, THREE.RGBAFormat);
+  tex.needsUpdate = true;
+  cachedOceanFlareTex = tex;
+  return tex;
+}
 
 interface NavalAtmospherePreset {
   elevationDeg: number;
@@ -43,8 +69,8 @@ const ATMOSPHERE_PRESETS: Record<TimeOfDay, NavalAtmospherePreset> = {
     cloudDarkness: 0.55,
     waveScale: 1.0,
     foamIntensity: 0.85,
-    hdriPath: '/textures/env/sunrise_ocean_1k.hdr',
-    envIntensity: 1.05,
+    hdriPath: '/assets/env/sunrise_ocean_1k.hdr',
+    envIntensity: 1.45,
   },
   day: {
     elevationDeg: 24,
@@ -64,8 +90,8 @@ const ATMOSPHERE_PRESETS: Record<TimeOfDay, NavalAtmospherePreset> = {
     cloudDarkness: 0.48,
     waveScale: 1.15,
     foamIntensity: 1.0,
-    hdriPath: '/textures/env/puresky_1k.hdr',
-    envIntensity: 1.05,
+    hdriPath: '/assets/env/puresky_1k.hdr',
+    envIntensity: 1.45,
   },
   sunset: {
     elevationDeg: 3.8,
@@ -85,8 +111,8 @@ const ATMOSPHERE_PRESETS: Record<TimeOfDay, NavalAtmospherePreset> = {
     cloudDarkness: 0.62,
     waveScale: 1.15,
     foamIntensity: 0.95,
-    hdriPath: '/textures/env/sunrise_ocean_1k.hdr',
-    envIntensity: 1.0,
+    hdriPath: '/assets/env/sunrise_ocean_1k.hdr',
+    envIntensity: 1.45,
   },
   night: {
     elevationDeg: 22,
@@ -106,8 +132,8 @@ const ATMOSPHERE_PRESETS: Record<TimeOfDay, NavalAtmospherePreset> = {
     cloudDarkness: 0.74,
     waveScale: 0.95,
     foamIntensity: 0.72,
-    hdriPath: '/textures/env/puresky_1k.hdr',
-    envIntensity: 0.85,
+    hdriPath: '/assets/env/puresky_1k.hdr',
+    envIntensity: 0.95,
   },
   storm: {
     elevationDeg: 15,
@@ -127,8 +153,8 @@ const ATMOSPHERE_PRESETS: Record<TimeOfDay, NavalAtmospherePreset> = {
     cloudDarkness: 0.82,
     waveScale: 2.25,
     foamIntensity: 1.65,
-    hdriPath: '/textures/env/puresky_1k.hdr',
-    envIntensity: 0.88,
+    hdriPath: '/assets/env/puresky_1k.hdr',
+    envIntensity: 1.05,
   },
 };
 
@@ -207,10 +233,13 @@ function getIndustrialFacadeTexture(): THREE.DataTexture {
 }
 
 const VOLUMETRIC_SKY_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
   varying vec3 vWorldDir;
   void main() {
     vWorldDir = position;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    #include <logdepthbuf_vertex>
   }
 `;
 
@@ -218,6 +247,7 @@ const VOLUMETRIC_SKY_VERT = /* glsl */ `
  * Raymarched 3D Volumetric Cumulus/Storm Cloud Deck + Physical Rayleigh/Mie Sky Dome Shader.
  */
 const VOLUMETRIC_SKY_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
   uniform float uTime;
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
@@ -334,6 +364,7 @@ const VOLUMETRIC_SKY_FRAG = /* glsl */ `
       sky = mix(uSkyHorizon * 0.72, uSkyZenith * 0.25, clamp(-rd.y * 3.0, 0.0, 1.0));
     }
 
+    #include <logdepthbuf_fragment>
     gl_FragColor = vec4(sky, 1.0);
   }
 `;
@@ -343,6 +374,8 @@ const VOLUMETRIC_SKY_FRAG = /* glsl */ `
  * Multi-Octave Normal Ripples, GGX Sun Specular Path, Jacobian Whitecap Foam & Snell's Window!
  */
 const OCEAN_SURFACE_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
   uniform float uTime;
   uniform float uWaveScale;
   varying vec3 vWorldPos;
@@ -405,10 +438,12 @@ const OCEAN_SURFACE_VERT = /* glsl */ `
     vCrest = clamp((1.0 - jacobian) * 1.15 + max(0.0, offset.y) * 0.18, 0.0, 1.5);
 
     gl_Position = projectionMatrix * viewMatrix * wp;
+    #include <logdepthbuf_vertex>
   }
 `;
 
 const OCEAN_SURFACE_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
   uniform float uTime;
   uniform sampler2D uNormalMap;
   uniform vec3 uCameraPos;
@@ -486,6 +521,7 @@ const OCEAN_SURFACE_FRAG = /* glsl */ `
       vec3 skyWindow = uSkyHorizon * 0.85 + uSunColor * 0.55;
       vec3 uwCol = mix(tirDark, skyWindow, snell);
       float uwFade = exp(-dist * 0.0016);
+      #include <logdepthbuf_fragment>
       gl_FragColor = vec4(mix(uWaterDeep, uwCol, uwFade), 0.96);
       return;
     }
@@ -534,20 +570,25 @@ const OCEAN_SURFACE_FRAG = /* glsl */ `
     float fogFactor = 1.0 - exp(-pow(dist * uFogDensity, 1.35));
     col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
+    #include <logdepthbuf_fragment>
     gl_FragColor = vec4(col, 0.97);
   }
 `;
 
 const BOKEH_PARTICLE_VERT = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
   uniform float uSize;
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_PointSize = clamp(uSize * (180.0 / max(1.0, -mv.z)), 1.5, 9.0);
     gl_Position = projectionMatrix * mv;
+    #include <logdepthbuf_vertex>
   }
 `;
 
 const BOKEH_PARTICLE_FRAG = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
   uniform vec3 uColor;
   uniform float uOpacity;
   void main() {
@@ -555,6 +596,7 @@ const BOKEH_PARTICLE_FRAG = /* glsl */ `
     float r2 = dot(c, c);
     if (r2 > 1.0) discard;
     float soft = exp(-r2 * 3.2);
+    #include <logdepthbuf_fragment>
     gl_FragColor = vec4(uColor, soft * uOpacity);
   }
 `;
@@ -603,10 +645,10 @@ export class OceanEnvironment {
       this.pmremGenerator.compileCubemapShader();
     }
 
-    // 1. Shadow-Casting Physical Sunlight + Cold Sky Fill + Subtle Underwater Rim Light
+    // 1. 4096x4096 4K Shadow-Casting Physical Sunlight + Optical Lensflare + 3-Point Sub Rim Rig
     this.sunLight = new THREE.DirectionalLight(0xf8f4ec, 3.9);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(4096, 4096);
     this.sunLight.shadow.camera.near = 8;
     this.sunLight.shadow.camera.far = 650;
     const d = 135;
@@ -615,6 +657,13 @@ export class OceanEnvironment {
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.bias = -0.00035;
+
+    const oceanLensflare = new Lensflare();
+    const flareTex = getOceanLensflareTexture();
+    oceanLensflare.addElement(new LensflareElement(flareTex, 220, 0, new THREE.Color(0xfff7ed)));
+    oceanLensflare.addElement(new LensflareElement(flareTex, 58, 0.42, new THREE.Color(0x7dd3fc)));
+    oceanLensflare.addElement(new LensflareElement(flareTex, 84, 0.76, new THREE.Color(0xfdba74)));
+    this.sunLight.add(oceanLensflare);
 
     this.hemiLight = new THREE.HemisphereLight(0x89a5ba, 0x071c29, 1.15);
     this.subKeyLight = new THREE.PointLight(0x8fd6f7, 2.8, 220, 0.8);
@@ -689,12 +738,12 @@ export class OceanEnvironment {
     this.group.add(this.oceanNearMesh, this.oceanFarMesh);
 
     new THREE.TextureLoader().load(
-      '/textures/waternormals.jpg',
+      '/assets/textures/waternormals.jpg',
       (tex) => {
         if (this.disposed) return;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
-        tex.anisotropy = 8;
+        tex.anisotropy = 16;
         this.oceanMat.uniforms.uNormalMap!.value = tex;
       },
       undefined,
@@ -743,6 +792,8 @@ export class OceanEnvironment {
         uCameraPos: { value: new THREE.Vector3() },
       },
       vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
         varying vec3 vWorld;
         varying vec3 vNorm;
         void main() {
@@ -750,9 +801,11 @@ export class OceanEnvironment {
           vWorld = wp.xyz;
           vNorm = normalize(normalMatrix * normal);
           gl_Position = projectionMatrix * viewMatrix * wp;
+          #include <logdepthbuf_vertex>
         }
       `,
       fragmentShader: /* glsl */ `
+        #include <logdepthbuf_pars_fragment>
         uniform float uTime;
         uniform vec3 uBaseColor;
         uniform vec3 uRidgeColor;
@@ -768,6 +821,7 @@ export class OceanEnvironment {
           vec3 col = rock + uCausticColor * caustic;
           float dist = length(vWorld - uCameraPos);
           col = mix(col, uBaseColor * 0.7, clamp(1.0 - exp(-dist * 0.0008), 0.0, 0.94));
+          #include <logdepthbuf_fragment>
           gl_FragColor = vec4(col, 1.0);
         }
       `,
