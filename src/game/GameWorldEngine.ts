@@ -12,6 +12,16 @@ import {
 import { THEATER_SECTORS, WW3_MISSIONS } from '@/game/data/theatersAndMissions';
 import { VESSEL_BLUEPRINTS } from '@/game/data/vessels';
 import {
+  buildDynamicSectorForLatLon,
+  createInitialGlobalConvoys,
+  formatNavalLatLon,
+  geographicBearingDeg,
+  haversineDistanceKm,
+  isCoordinateOnLand,
+  SECTOR_INITIAL_COORDS,
+  snapToNavigableOcean,
+} from '@/game/data/worldGlobeData';
+import {
   normalizeHeading,
   stepPlayerSubmarinePhysics,
   THROTTLE_ORDER,
@@ -34,6 +44,7 @@ import type {
   CombatEvent,
   DefconLevel,
   GameMode,
+  GlobalConvoyContact,
   MissionObjective,
   PlayerSubmarineState,
   SubmarineClassId,
@@ -42,6 +53,7 @@ import type {
   ThrottleSetting,
   TimeOfDay,
   VesselBlueprintId,
+  WorldGlobeState,
   WorldSnapshot,
   WorldVessel,
 } from '@/types/game';
@@ -168,6 +180,8 @@ export interface EngineStartConfig {
   upgrades: SubmarineUpgrades;
   theaterId?: string;
   missionId?: string;
+  initialLat?: number;
+  initialLon?: number;
 }
 
 /**
@@ -178,6 +192,7 @@ export class GameWorldEngine {
   private readonly subStats: EffectiveSubStats;
   private openWorldSpawnTimerSec = 14;
   private nextOrderTimerSec = 0;
+  private inertialNavTimerSec = 0;
 
   constructor(config: EngineStartConfig) {
     const domain: TheaterDomain = config.domain ?? 'naval';
@@ -192,14 +207,38 @@ export class GameWorldEngine {
         ? allMissions.find((m) => m.id === config.missionId) ?? allMissions[0]!
         : undefined;
 
-    const sector =
+    const baseSector =
       allSectors.find(
         (s) =>
           s.id ===
           (mission
             ? mission.theaterId
-            : config.theaterId ?? (domain === 'space' ? 'sol_saturn_titan' : 'giuk_gap')),
+            : config.theaterId ??
+              (domain === 'space'
+                ? 'sol_saturn_titan'
+                : config.mode === 'real_world'
+                  ? 'english_channel'
+                  : 'giuk_gap')),
       ) ?? allSectors[0]!;
+
+    const rawStartCoords =
+      domain === 'naval' && config.initialLat !== undefined && config.initialLon !== undefined
+        ? snapToNavigableOcean(config.initialLat, config.initialLon)
+        : SECTOR_INITIAL_COORDS[baseSector.id] ?? { lat: 50.18, lon: -1.45 };
+
+    const dynInfo =
+      domain === 'naval'
+        ? buildDynamicSectorForLatLon(rawStartCoords.lat, rawStartCoords.lon)
+        : null;
+
+    // If custom global coordinates were selected (or Real World mode without a static mission), synthesize dynamic regional sector
+    const sector =
+      domain === 'naval' &&
+      !mission &&
+      (config.initialLat !== undefined || config.mode === 'real_world') &&
+      dynInfo
+        ? dynInfo.sector
+        : baseSector;
 
     const startDepth = domain === 'space' ? 35 : config.mode === 'ww3_mission' ? 28 : 12;
 
@@ -218,8 +257,11 @@ export class GameWorldEngine {
       rollDeg: 0,
       hullIntegrity: blueprint.maxHullIntegrity,
       maxHullIntegrity: blueprint.maxHullIntegrity,
-      silentRunning: domain === 'naval' && config.mode === 'classified_orders',
-      cloaked: domain === 'space' || config.mode === 'classified_orders',
+      silentRunning: false,
+      caterpillarDrive:
+        domain === 'naval' &&
+        (config.mode === 'classified_orders' || config.mode === 'real_world'),
+      cloaked: domain === 'space',
       cloakEnergyPct: 100,
       cloakCooldownSec: 0,
       cavitating: false,
@@ -254,11 +296,26 @@ export class GameWorldEngine {
       hitCount: 0,
     }));
 
+    const globe: WorldGlobeState = {
+      lat: rawStartCoords.lat,
+      lon: rawStartCoords.lon,
+      regionId: sector.id,
+      regionName: sector.name,
+      nearestCoastKm: dynInfo?.nearestCoastKm ?? 120,
+      coastalBearingDeg: dynInfo?.coastalBearingDeg ?? 0,
+      waypointLat: null,
+      waypointLon: null,
+      waypointLabel: null,
+      distanceToWaypointNm: 0,
+      globalConvoys: createInitialGlobalConvoys(),
+    };
+
     this.state = {
       domain,
       mode: config.mode,
       missionId: mission?.id,
       sector,
+      globe,
       elapsedSec: 0,
       paused: false,
       timeOfDay: initialTimeOfDay,
@@ -292,7 +349,11 @@ export class GameWorldEngine {
 
     if (config.mode === 'ww3_mission' && mission) {
       this.populateMission(mission.id);
-    } else if (config.mode === 'open_world' || config.mode === 'classified_orders') {
+    } else if (
+      config.mode === 'open_world' ||
+      config.mode === 'real_world' ||
+      config.mode === 'classified_orders'
+    ) {
       this.populateInitialOpenWorld();
       if (config.mode === 'classified_orders') {
         this.issueNextClassifiedOrder();
@@ -577,24 +638,27 @@ export class GameWorldEngine {
     }
     this.state.player.periscopeRaised = false;
     if (this.state.player.cloakCooldownSec <= 0) {
-      this.state.player.silentRunning = true;
-      this.state.player.cloaked = true;
+      this.state.player.caterpillarDrive = true;
+      this.state.player.cloaked = false;
     }
     if (this.state.player.throttle === 'ALL_STOP' || this.state.player.throttle === 'BACK_FULL') {
       this.state.player.throttle = 'AHEAD_STD';
     }
     this.pushEvent({
       type: 'radio_message',
-      message: `CRASH DIVE! Retracting masts — diving beneath ${this.state.thermoclineDepthMeters}m thermal layer to ${emergencyDepth}m!`,
+      message: `CRASH DIVE! Retracting masts & engaging MHD Caterpillar Drive — diving beneath ${this.state.thermoclineDepthMeters}m thermal layer to ${emergencyDepth}m!`,
       severity: 'warning',
     });
   }
 
   toggleCloak(): boolean {
+    if (this.state.domain !== 'space') {
+      return this.toggleCaterpillarDrive();
+    }
     if (!this.state.player.cloaked && this.state.player.cloakCooldownSec > 0) {
       this.pushEvent({
         type: 'radio_message',
-        message: `Weapons bay transient settling — Cloak ready in ${this.state.player.cloakCooldownSec.toFixed(1)}s!`,
+        message: `Weapons bay transient settling — Phase-Cloak ready in ${this.state.player.cloakCooldownSec.toFixed(1)}s!`,
         severity: 'warning',
       });
       return false;
@@ -603,44 +667,56 @@ export class GameWorldEngine {
     this.pushEvent({
       type: 'radio_message',
       message: this.state.player.cloaked
-        ? this.state.domain === 'space'
-          ? 'ACTIVE PHASE CLOAK ENGAGED: Permanent hull masking active — undetectable until weapons fire.'
-          : 'ACOUSTIC STEALTH CLOAK ENGAGED: Ultra-quiet masking active — undetectable until weapons fire.'
+        ? 'ACTIVE PHASE CLOAK ENGAGED: Permanent hull masking active — undetectable until weapons fire.'
         : 'CLOAK DISENGAGED: Hull signature exposed to active sensors.',
       severity: 'info',
     });
     return this.state.player.cloaked;
   }
 
-  toggleSilentRunning(): boolean {
-    if (!this.state.player.silentRunning && this.state.player.cloakCooldownSec > 0) {
+  /**
+   * Engages or disengages Red October-style Magnetohydrodynamic (MHD) Caterpillar Drive in Naval Mode:
+   * - Decouples external 7-blade screw and jets seawater silently through internal superconducting tunnels.
+   * - Zero cavitation bubbles & ambient-sea-floor noise — completely undetectable by passive/active sonar!
+   * - Never wears off on its own, drops on weapons launch shutter transient (3.2s), and breaks torpedo homing locks when re-engaged!
+   */
+  toggleCaterpillarDrive(): boolean {
+    if (this.state.domain === 'space') {
+      return this.toggleCloak();
+    }
+    if (!this.state.player.caterpillarDrive && this.state.player.cloakCooldownSec > 0) {
       this.pushEvent({
         type: 'radio_message',
-        message: `Torpedo shutter transient settling — Stealth ready in ${this.state.player.cloakCooldownSec.toFixed(1)}s!`,
+        message: `Torpedo shutter transient settling — MHD Caterpillar Drive ready in ${this.state.player.cloakCooldownSec.toFixed(1)}s!`,
         severity: 'warning',
       });
       return false;
     }
-    this.state.player.silentRunning = !this.state.player.silentRunning;
-    this.state.player.cloaked = this.state.player.silentRunning;
+    this.state.player.caterpillarDrive = !this.state.player.caterpillarDrive;
+    this.state.player.cloaked = false;
     this.pushEvent({
       type: 'radio_message',
-      message: this.state.player.silentRunning
-        ? 'STEALTH SILENT RUNNING ENGAGED: Undetectable & incoming torpedo locks broken until weapons fire!'
-        : 'SILENT RUNNING SECURED: Normal reactor propulsion restored (signature exposed).',
+      message: this.state.player.caterpillarDrive
+        ? '🔇 MHD CATERPILLAR DRIVE ENGAGED: Main screw decoupled — zero cavitation, undetectable on sonar until weapons fire!'
+        : 'CATERPILLAR DRIVE SECURED: Main pump-jet rotor engaged (acoustic signature exposed).',
       severity: 'info',
     });
-    return this.state.player.silentRunning;
+    return this.state.player.caterpillarDrive;
+  }
+
+  toggleSilentRunning(): boolean {
+    return this.toggleCaterpillarDrive();
   }
 
   /**
-   * Firing ANY weapon automatically drops Cloak / Silent Stealth, exposes the hull to enemy sensors,
-   * triggers immediate hostile lock & counter-fire, and starts a 3.2s transient before re-cloaking!
+   * Firing ANY weapon automatically drops Phase-Cloak (Space) or MHD Caterpillar Drive (Naval),
+   * exposes the vessel to enemy sensors/sonar, triggers immediate hostile counter-fire, and starts a 3.2s transient!
    */
   private breakStealthOnWeaponsRelease(): void {
     const p = this.state.player;
-    const wasStealthed = p.cloaked || p.silentRunning;
+    const wasStealthed = p.cloaked || p.caterpillarDrive || p.silentRunning;
     p.cloaked = false;
+    p.caterpillarDrive = false;
     p.silentRunning = false;
     p.cloakCooldownSec = 3.2;
 
@@ -662,7 +738,7 @@ export class GameWorldEngine {
         message:
           this.state.domain === 'space'
             ? `⚠ WEAPONS RELEASE DE-CLOAKED HULL! ${alertedHostiles > 0 ? `${alertedHostiles} hostile(s) locking return fire — re-engage CLOAK in 3.2s to evade!` : 'Cloak emitter recycling (3.2s).'}`
-            : `⚠ LAUNCH TRANSIENT EXPOSED SUB! ${alertedHostiles > 0 ? `${alertedHostiles} escort(s) locking bearing — re-engage SILENT CLOAK in 3.2s to evade!` : 'Acoustic stealth recycling (3.2s).'}`,
+            : `⚠ WEAPONS SHUTTER TRANSIENT! Caterpillar Drive dropped — ${alertedHostiles > 0 ? `${alertedHostiles} escort(s) locking sonar bearing! Re-engage CATERPILLAR [K] in 3.2s to evade!` : 'MHD tunnel baffles recycling (3.2s).'}`,
         severity: 'warning',
       });
     }
@@ -1066,7 +1142,7 @@ export class GameWorldEngine {
           }
         }
 
-        if (this.state.mode === 'open_world') {
+        if (this.state.mode === 'open_world' || this.state.mode === 'real_world') {
           this.escalateOpenWorldHeat(bp.heatGenerated);
         }
 
@@ -1090,9 +1166,16 @@ export class GameWorldEngine {
     }
     this.state.decoys = this.state.decoys.filter((d) => d.remainingSec > 0);
 
-    // 5. Open-World Dynamic Traffic & Classified EAM Orders Director
-    if (this.state.mode === 'open_world' || this.state.mode === 'classified_orders') {
+    // 5. Open-World / Real-World Dynamic Traffic, Inertial Globe Nav & Classified EAM Orders Director
+    if (
+      this.state.mode === 'open_world' ||
+      this.state.mode === 'real_world' ||
+      this.state.mode === 'classified_orders'
+    ) {
       this.stepOpenWorldDirector(dt);
+    }
+    if (this.state.domain === 'naval') {
+      this.stepInertialGlobalPosition(dt);
     }
     this.stepClassifiedOrders(dt);
 
@@ -1176,8 +1259,11 @@ export class GameWorldEngine {
   }
 
   private stepOpenWorldDirector(dt: number): void {
-    // Slowly cool heat if silent running & not firing
-    if (this.state.player.silentRunning && this.state.heatScore > 0) {
+    // Slowly cool heat if running silently on Caterpillar Drive & not firing
+    if (
+      (this.state.player.caterpillarDrive || this.state.player.silentRunning) &&
+      this.state.heatScore > 0
+    ) {
       this.state.heatScore = Math.max(0, this.state.heatScore - dt * 0.35);
     }
 
@@ -1214,6 +1300,322 @@ export class GameWorldEngine {
       const crossHeading = normalizeHeading((angle * 180) / Math.PI + 115);
       this.spawnVesselAt(pick, sx, sz, crossHeading, this.state.defcon <= 2);
     }
+  }
+
+  /**
+   * Crash Dive-Style Real-World Global Ocean Navigation:
+   * Plots a great-circle/coastal course to any sea coordinate around the real globe
+   * (Atlantic, Great Britain, English Channel, Bay of Biscay / France, Norway, Med, Pacific).
+   */
+  plotGlobalCourse(
+    targetLat: number,
+    targetLon: number,
+    label?: string,
+  ): { lat: number; lon: number; bearingDeg: number; distanceNm: number } {
+    const snapped = snapToNavigableOcean(targetLat, targetLon);
+    const g = this.state.globe;
+    const brg = geographicBearingDeg(g.lat, g.lon, snapped.lat, snapped.lon);
+    const distKm = haversineDistanceKm(g.lat, g.lon, snapped.lat, snapped.lon);
+    const distNm = distKm / 1.852;
+
+    g.waypointLat = snapped.lat;
+    g.waypointLon = snapped.lon;
+    g.waypointLabel = label ?? formatNavalLatLon(snapped.lat, snapped.lon);
+    g.distanceToWaypointNm = Math.round(distNm);
+
+    this.setTargetHeading(brg);
+    if (
+      this.state.player.throttle === 'ALL_STOP' ||
+      this.state.player.throttle === 'BACK_FULL'
+    ) {
+      this.state.player.throttle = 'AHEAD_STD';
+    }
+
+    this.pushEvent({
+      type: 'radio_message',
+      message: `🗺 NAVIGATOR: Course ${String(Math.round(brg)).padStart(3, '0')}° plotted to ${g.waypointLabel} (${Math.round(distNm)} NM).`,
+      severity: 'info',
+    });
+
+    return { lat: snapped.lat, lon: snapped.lon, bearingDeg: brg, distanceNm: distNm };
+  }
+
+  clearGlobalWaypoint(): void {
+    this.state.globe.waypointLat = null;
+    this.state.globe.waypointLon = null;
+    this.state.globe.waypointLabel = null;
+    this.state.globe.distanceToWaypointNm = 0;
+  }
+
+  /**
+   * Advances high-speed Crash Dive-style strategic ocean chart transit (`transitMinutes` of simulated ocean cruise):
+   * - Steers the submarine along its plotted waypoint (automatically rounding headlands like Cornwall & Brittany!).
+   * - Moves global shipping convoys & naval task groups along their Atlantic, British, French & global routes.
+   * - Dynamically updates regional bathymetry, thermocline, weather, coordinates, and coastal cities when crossing oceans!
+   * - Detects hydrophone contact when passing within 38 NM of a live convoy so you can drop straight into 3D combat!
+   */
+  stepGlobalChartTransit(transitMinutes: number): {
+    interceptedConvoy: GlobalConvoyContact | null;
+    regionChanged: boolean;
+    arrivedWaypoint: boolean;
+  } {
+    const g = this.state.globe;
+    const hours = Math.max(0.001, transitMinutes / 60);
+
+    // 1. Advance Global Convoys along maritime sea lanes
+    for (const c of g.globalConvoys) {
+      const cNm = c.speedKnots * hours;
+      const cRad = (c.headingDeg * Math.PI) / 180;
+      const dLat = (Math.cos(cRad) * cNm) / 60;
+      const cosLat = Math.max(0.22, Math.cos((c.lat * Math.PI) / 180));
+      const dLon = (Math.sin(cRad) * cNm) / (60 * cosLat);
+      const candLat = Math.max(-64, Math.min(78, c.lat + dLat));
+      const candLon = ((((c.lon + dLon + 180) % 360) + 360) % 360) - 180;
+
+      if (isCoordinateOnLand(candLat, candLon)) {
+        // Reverse/turn convoy cleanly along sea lane when reaching destination port approach
+        c.headingDeg = normalizeHeading(c.headingDeg + 165);
+        c.intercepted = false;
+      } else {
+        c.lat = candLat;
+        c.lon = candLon;
+      }
+    }
+
+    // 2. Steer & Advance Player Submarine across the Real Globe
+    let cruiseKnots = Math.max(18, Math.abs(this.state.player.speedKnots));
+    if (g.waypointLat !== null && g.waypointLon !== null) {
+      const distKm = haversineDistanceKm(g.lat, g.lon, g.waypointLat, g.waypointLon);
+      const distNm = distKm / 1.852;
+      if (distNm <= 3.0) {
+        g.lat = g.waypointLat;
+        g.lon = g.waypointLon;
+        const arrivedLabel = g.waypointLabel;
+        this.clearGlobalWaypoint();
+        const regionChanged = this.syncSectorWithGlobalPosition(true);
+        this.pushEvent({
+          type: 'radio_message',
+          message: `⚓ ARRIVED ON STATION: ${arrivedLabel ?? this.state.sector.name} (${this.state.sector.coordinatesLabel}).`,
+          severity: 'info',
+        });
+        return { interceptedConvoy: null, regionChanged, arrivedWaypoint: true };
+      }
+
+      const desiredBrg = geographicBearingDeg(g.lat, g.lon, g.waypointLat, g.waypointLon);
+      this.state.player.headingDeg = desiredBrg;
+      this.state.player.targetHeadingDeg = desiredBrg;
+      cruiseKnots = Math.max(22, cruiseKnots);
+    }
+
+    const stepNm = Math.min(
+      g.waypointLat !== null && g.waypointLon !== null
+        ? haversineDistanceKm(g.lat, g.lon, g.waypointLat, g.waypointLon) / 1.852
+        : Infinity,
+      cruiseKnots * hours,
+    );
+
+    // Coastal headland avoidance: test direct bearing first, then port/starboard coastal hugging angles!
+    const tryOffsets = [0, -25, 25, -52, 52, -85, 85, -125, 125];
+    let moved = false;
+    for (const offDeg of tryOffsets) {
+      const testHdg = normalizeHeading(this.state.player.headingDeg + offDeg);
+      const rad = (testHdg * Math.PI) / 180;
+      const dLat = (Math.cos(rad) * stepNm) / 60;
+      const cosLat = Math.max(0.2, Math.cos((g.lat * Math.PI) / 180));
+      const dLon = (Math.sin(rad) * stepNm) / (60 * cosLat);
+      const nextLat = Math.max(-68, Math.min(80, g.lat + dLat));
+      const nextLon = ((((g.lon + dLon + 180) % 360) + 360) % 360) - 180;
+
+      if (!isCoordinateOnLand(nextLat, nextLon)) {
+        g.lat = nextLat;
+        g.lon = nextLon;
+        this.state.player.headingDeg = testHdg;
+        moved = true;
+        break;
+      }
+    }
+
+    if (!moved) {
+      const safe = snapToNavigableOcean(g.lat, g.lon);
+      g.lat = safe.lat;
+      g.lon = safe.lon;
+    }
+
+    if (g.waypointLat !== null && g.waypointLon !== null) {
+      g.distanceToWaypointNm = Math.round(
+        haversineDistanceKm(g.lat, g.lon, g.waypointLat, g.waypointLon) / 1.852,
+      );
+    }
+
+    const regionChanged = this.syncSectorWithGlobalPosition(false);
+
+    // 3. Check Hydrophone Convoy Intercept (within 40 NM ~ 74 km)
+    for (const c of g.globalConvoys) {
+      if (c.intercepted) continue;
+      const dNm = haversineDistanceKm(g.lat, g.lon, c.lat, c.lon) / 1.852;
+      if (dNm <= 40) {
+        this.interceptGlobalConvoy(c.id);
+        return { interceptedConvoy: c, regionChanged, arrivedWaypoint: false };
+      }
+    }
+
+    return { interceptedConvoy: null, regionChanged, arrivedWaypoint: false };
+  }
+
+  /**
+   * Relocates the submarine to a chosen ocean coordinate on the Real-World Chart and refreshes
+   * local 3D bathymetry, weather, regional traffic, and nearest real-world coastal ports/cities.
+   */
+  relocateToGlobalCoordinates(targetLat: number, targetLon: number, label?: string): void {
+    const safe = snapToNavigableOcean(targetLat, targetLon);
+    this.state.globe.lat = safe.lat;
+    this.state.globe.lon = safe.lon;
+    this.clearGlobalWaypoint();
+
+    this.state.player.position = { x: 0, y: -this.state.player.depthMeters, z: 0 };
+    this.state.projectiles = [];
+    this.state.decoys = [];
+
+    this.syncSectorWithGlobalPosition(true);
+    this.refreshLocalOceanTraffic();
+
+    this.pushEvent({
+      type: 'radio_message',
+      message: `🌍 OCEAN PATROL STATION: ${label ?? this.state.sector.name} (${this.state.sector.coordinatesLabel}) — Floor ${this.state.seaFloorDepthMeters}m.`,
+      severity: 'info',
+    });
+  }
+
+  /**
+   * Moves directly to a Global Convoy contact on the World Chart and spawns its exact ships in 3D!
+   */
+  interceptGlobalConvoy(convoyId: string): boolean {
+    const convoy = this.state.globe.globalConvoys.find((c) => c.id === convoyId);
+    if (!convoy) return false;
+
+    convoy.intercepted = true;
+    const safe = snapToNavigableOcean(convoy.lat, convoy.lon);
+    this.state.globe.lat = safe.lat;
+    this.state.globe.lon = safe.lon;
+    this.clearGlobalWaypoint();
+
+    this.state.player.position = { x: 0, y: -Math.min(24, this.state.seaFloorDepthMeters - 20), z: 0 };
+    this.state.player.depthMeters = -this.state.player.position.y;
+    this.state.player.targetDepthMeters = this.state.player.depthMeters;
+    this.state.projectiles = [];
+    this.syncSectorWithGlobalPosition(true);
+
+    // Keep mission/order targets, clear stale background traffic, and materialize the intercepted convoy off the bow!
+    this.state.vessels = this.state.vessels.filter(
+      (v) => v.isMissionTarget || v.id === this.state.activeOrder?.targetVesselId,
+    );
+
+    convoy.vesselBlueprints.forEach((bpId, idx) => {
+      const offsetX = (idx - 1) * 340;
+      const offsetZ = -1350 - idx * 290;
+      const spawned = this.spawnVesselAt(bpId, offsetX, offsetZ, convoy.headingDeg, false);
+      spawned.detected = true;
+      spawned.sonarQuality = Math.max(68, spawned.sonarQuality);
+      spawned.classified = true;
+      if (idx === 0) {
+        spawned.name = convoy.name;
+        this.state.selectedTargetId = spawned.id;
+      }
+    });
+
+    this.pushEvent({
+      type: 'radio_message',
+      message: `🔊 CONVOY INTERCEPTED: ${convoy.name} sighted 1.4 km off bow at ${this.state.sector.coordinatesLabel}!`,
+      severity: 'warning',
+    });
+    return true;
+  }
+
+  private stepInertialGlobalPosition(dt: number): void {
+    this.inertialNavTimerSec += dt;
+    if (this.inertialNavTimerSec < 2.0) return;
+    const elapsed = this.inertialNavTimerSec;
+    this.inertialNavTimerSec = 0;
+
+    const hours = elapsed / 3600;
+    const distNm = this.state.player.speedKnots * hours;
+    if (Math.abs(distNm) < 1e-5) return;
+
+    const g = this.state.globe;
+    const rad = (this.state.player.headingDeg * Math.PI) / 180;
+    const dLat = (Math.cos(rad) * distNm) / 60;
+    const cosLat = Math.max(0.2, Math.cos((g.lat * Math.PI) / 180));
+    const dLon = (Math.sin(rad) * distNm) / (60 * cosLat);
+    const candLat = Math.max(-68, Math.min(80, g.lat + dLat));
+    const candLon = ((((g.lon + dLon + 180) % 360) + 360) % 360) - 180;
+
+    if (!isCoordinateOnLand(candLat, candLon)) {
+      g.lat = candLat;
+      g.lon = candLon;
+      this.syncSectorWithGlobalPosition(false);
+    }
+  }
+
+  private syncSectorWithGlobalPosition(forceRebuildLandTargets: boolean): boolean {
+    if (this.state.domain !== 'naval' || this.state.mode === 'ww3_mission') return false;
+
+    const g = this.state.globe;
+    const prevRegionId = g.regionId;
+    const dyn = buildDynamicSectorForLatLon(g.lat, g.lon);
+    g.regionId = dyn.sector.id;
+    g.regionName = dyn.sector.name;
+    g.nearestCoastKm = dyn.nearestCoastKm;
+    g.coastalBearingDeg = dyn.coastalBearingDeg;
+
+    const regionChanged = prevRegionId !== dyn.sector.id;
+    this.state.sector = dyn.sector;
+    this.state.seaFloorDepthMeters = dyn.sector.waterDepthMeters;
+    this.state.thermoclineDepthMeters = dyn.sector.thermoclineDepthMeters;
+
+    // Clamp player depth safely if entering shallow shelf waters (like the 88m English Channel!)
+    const maxSafe = Math.max(30, this.state.seaFloorDepthMeters - 12);
+    if (this.state.player.depthMeters > maxSafe) {
+      this.state.player.depthMeters = maxSafe;
+      this.state.player.position.y = -maxSafe;
+    }
+    if (this.state.player.targetDepthMeters > maxSafe) {
+      this.state.player.targetDepthMeters = maxSafe;
+    }
+
+    if (regionChanged || forceRebuildLandTargets) {
+      if (regionChanged) {
+        this.state.timeOfDay = dyn.sector.defaultTimeOfDay;
+      }
+      const prevDestroyed = new Set(
+        this.state.landTargets.filter((lt) => lt.destroyed).map((lt) => lt.id),
+      );
+      this.state.landTargets = (dyn.sector.strategicTargets ?? []).map((st) => ({
+        ...st,
+        position: { ...st.position },
+        destroyed: prevDestroyed.has(st.id),
+        hitCount: prevDestroyed.has(st.id) ? 1 : 0,
+      }));
+      this.state.selectedLandTargetId = this.state.landTargets[0]?.id ?? '__FLEET__';
+    }
+
+    return regionChanged;
+  }
+
+  private refreshLocalOceanTraffic(): void {
+    this.state.vessels = this.state.vessels.filter(
+      (v) => v.isMissionTarget || v.id === this.state.activeOrder?.targetVesselId,
+    );
+    const sample: Array<{ bp: VesselBlueprintId; x: number; z: number; hdg: number }> = [
+      { bp: 'container_ship', x: -220, z: -860, hdg: 88 },
+      { bp: 'supertanker', x: 280, z: -1240, hdg: 265 },
+      { bp: 'lng_carrier', x: 610, z: -1620, hdg: 252 },
+      { bp: 'asw_frigate', x: 130, z: -1780, hdg: 260 },
+    ];
+    for (const s of sample) {
+      const v = this.spawnVesselAt(s.bp, s.x, s.z, s.hdg, false);
+      v.detected = true;
+    }
+    this.state.selectedTargetId = this.state.vessels[0]?.id ?? null;
   }
 
   /**

@@ -6,7 +6,7 @@ namespace SilentRunning.Core
 {
     public enum TheaterDomain { Naval, Space }
     public enum GameMode { OpenWorld, Mission, Sandbox }
-    public enum CameraStation { BridgeOrbit, Periscope, SonarMap, WeaponCam }
+    public enum CameraStation { BridgeOrbit, Periscope, SonarMap, WorldMap, WeaponCam }
     public enum TimeOfDayPreset { OvercastDay, DawnMist, DuskSquall, NightWatch, ArcticStorm }
 
     public enum ThrottleSetting
@@ -471,6 +471,57 @@ namespace SilentRunning.Core
                         new StrategicStrikeTarget { Id = "giuk_hq", Name = "Severomorsk Fleet Citadel", CategoryLabel = "MAINLAND NAVAL BASE", Kind = LandTargetKind.MilitaryBase, Position = new Vector3(110f, 32f, 3850f), BountyCredits = 3400, StrategicTonnage = 260000 },
                         new StrategicStrikeTarget { Id = "giuk_silos", Name = "Kola ICBM Silo Complex", CategoryLabel = "STRATEGIC MISSILE FIELD", Kind = LandTargetKind.MilitaryBase, Position = new Vector3(1560f, 38f, 3760f), BountyCredits = 3900, StrategicTonnage = 310000 },
                         new StrategicStrikeTarget { Id = "giuk_port", Name = "Murmansk Industrial Port", CategoryLabel = "MAINLAND PORT CITY", Kind = LandTargetKind.CoastalCity, Position = new Vector3(-1520f, 28f, 3720f), BountyCredits = 3000, StrategicTonnage = 230000 }
+                    }
+                },
+                new SectorDefinition
+                {
+                    Id = "english_channel",
+                    Domain = TheaterDomain.Naval,
+                    Name = "ENGLISH CHANNEL — BRITAIN & FRANCE",
+                    Subtitle = "Portsmouth, Dover & Cherbourg Shallow Choke Point",
+                    Coordinates = "50°11'N  001°27'W",
+                    SeaFloorDepth = 88f,
+                    ThermoclineDepth = 42f,
+                    DefaultWeather = TimeOfDayPreset.DawnMist,
+                    StrategicTargets = new List<StrategicStrikeTarget>
+                    {
+                        new StrategicStrikeTarget { Id = "uk_portsmouth", Name = "Portsmouth Fleet Naval Base", CategoryLabel = "BRITISH CHANNEL HQ", Kind = LandTargetKind.MilitaryBase, Position = new Vector3(110f, 32f, 3850f), BountyCredits = 3400, StrategicTonnage = 270000 },
+                        new StrategicStrikeTarget { Id = "fr_cherbourg", Name = "Cherbourg Nuclear Sub Arsenal", CategoryLabel = "FRENCH CHANNEL ARSENAL", Kind = LandTargetKind.MilitaryBase, Position = new Vector3(1560f, 38f, 3760f), BountyCredits = 3450, StrategicTonnage = 275000 },
+                        new StrategicStrikeTarget { Id = "uk_dover", Name = "Dover Strait Radar Citadel", CategoryLabel = "CHANNEL RADAR", Kind = LandTargetKind.CoastalCity, Position = new Vector3(-1520f, 28f, 3720f), BountyCredits = 2950, StrategicTonnage = 225000 }
+                    }
+                },
+                new SectorDefinition
+                {
+                    Id = "bay_of_biscay",
+                    Domain = TheaterDomain.Naval,
+                    Name = "BAY OF BISCAY — FRENCH ATLANTIC COAST",
+                    Subtitle = "Brest Submarine Pens, St-Nazaire & La Rochelle",
+                    Coordinates = "47°27'N  004°51'W",
+                    SeaFloorDepth = 420f,
+                    ThermoclineDepth = 95f,
+                    DefaultWeather = TimeOfDayPreset.DuskSquall,
+                    StrategicTargets = new List<StrategicStrikeTarget>
+                    {
+                        new StrategicStrikeTarget { Id = "fr_brest", Name = "Brest Ile Longue Sub Pens", CategoryLabel = "ATLANTIC SUB PENS", Kind = LandTargetKind.MilitaryBase, Position = new Vector3(110f, 32f, 3850f), BountyCredits = 3900, StrategicTonnage = 315000 },
+                        new StrategicStrikeTarget { Id = "fr_stnazaire", Name = "Saint-Nazaire Heavy Shipyard", CategoryLabel = "CARRIER DRYDOCK", Kind = LandTargetKind.CoastalCity, Position = new Vector3(1560f, 38f, 3760f), BountyCredits = 3300, StrategicTonnage = 260000 },
+                        new StrategicStrikeTarget { Id = "fr_larochelle", Name = "La Rochelle Fuel Depot", CategoryLabel = "BISCAY BUNKER PORT", Kind = LandTargetKind.CoastalCity, Position = new Vector3(-1520f, 28f, 3720f), BountyCredits = 3050, StrategicTonnage = 235000 }
+                    }
+                },
+                new SectorDefinition
+                {
+                    Id = "north_atlantic_convoy",
+                    Domain = TheaterDomain.Naval,
+                    Name = "MID-ATLANTIC — TRANSATLANTIC CONVOY LANES",
+                    Subtitle = "Halifax & Norfolk to Britain & France Corridor",
+                    Coordinates = "51°24'N  024°30'W",
+                    SeaFloorDepth = 540f,
+                    ThermoclineDepth = 115f,
+                    DefaultWeather = TimeOfDayPreset.OvercastDay,
+                    StrategicTargets = new List<StrategicStrikeTarget>
+                    {
+                        new StrategicStrikeTarget { Id = "uk_plymouth", Name = "Plymouth Devonport Sub Yard", CategoryLabel = "WESTERN APPROACHES", Kind = LandTargetKind.MilitaryBase, Position = new Vector3(110f, 32f, 3850f), BountyCredits = 3250, StrategicTonnage = 255000 },
+                        new StrategicStrikeTarget { Id = "fr_brest_atl", Name = "Brest Atlantic Bastion", CategoryLabel = "FRENCH SUB PENS", Kind = LandTargetKind.MilitaryBase, Position = new Vector3(1560f, 38f, 3760f), BountyCredits = 3900, StrategicTonnage = 315000 },
+                        new StrategicStrikeTarget { Id = "is_keflavik", Name = "Keflavik GIUK SOSUS Hub", CategoryLabel = "GIUK ARRAY", Kind = LandTargetKind.MilitaryBase, Position = new Vector3(-1520f, 28f, 3720f), BountyCredits = 3350, StrategicTonnage = 250000 }
                     }
                 },
                 new SectorDefinition

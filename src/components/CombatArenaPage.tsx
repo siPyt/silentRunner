@@ -9,6 +9,7 @@ import {
 import { PeriscopeOverlay } from '@/components/PeriscopeOverlay';
 import { SandboxSpawnerModal } from '@/components/SandboxSpawnerModal';
 import { TacticalSonarMap } from '@/components/TacticalSonarMap';
+import { WorldOceanGlobeMap } from '@/components/WorldOceanGlobeMap';
 import { GameWorldEngine, type EngineStartConfig } from '@/game/GameWorldEngine';
 import { VESSEL_BLUEPRINTS } from '@/game/data/vessels';
 import { shortestAngleDeltaDeg } from '@/game/physics';
@@ -120,6 +121,10 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     const initialSnap = engine.getSnapshot();
     setSnapshot({
       ...initialSnap,
+      globe: {
+        ...initialSnap.globe,
+        globalConvoys: initialSnap.globe.globalConvoys.map((c) => ({ ...c })),
+      },
       player: {
         ...initialSnap.player,
         tubes: initialSnap.player.tubes.map((t) => ({ ...t })),
@@ -245,6 +250,10 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
         setNukeFlashAlpha((prev) => (prev > 0.01 ? Math.max(0, prev - 0.16) : 0));
         setSnapshot({
           ...snap,
+          globe: {
+            ...snap.globe,
+            globalConvoys: snap.globe.globalConvoys.map((c) => ({ ...c })),
+          },
           player: {
             ...snap.player,
             tubes: snap.player.tubes.map((t) => ({ ...t })),
@@ -327,7 +336,13 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
           if (engine.getSnapshot().domain === 'space') {
             engine.toggleCloak();
           } else {
-            engine.toggleSilentRunning();
+            engine.toggleCaterpillarDrive();
+          }
+          break;
+        case 'm':
+        case '5':
+          if (engine.getSnapshot().domain === 'naval') {
+            switchView(viewModeRef.current === 'world_map' ? 'orbit' : 'world_map');
           }
           break;
         case 'tab':
@@ -482,6 +497,27 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
               onSelectTarget={(id) => engineRef.current?.selectTarget(id)}
               onSelectLandTarget={(id) => engineRef.current?.selectLandTarget(id)}
               onSetCourseHeading={(hdg) => engineRef.current?.setTargetHeading(hdg)}
+            />
+          )}
+
+          {/* Crash Dive-Style Real-World Global Ocean Navigation Chart (Atlantic, Britain, France & All Seas) */}
+          {!isSpace && viewMode === 'world_map' && (
+            <WorldOceanGlobeMap
+              mode="live"
+              snapshot={snapshot}
+              onPlotCourse={(lat, lon, label) => {
+                engineRef.current?.plotGlobalCourse(lat, lon, label);
+              }}
+              onRelocateHere={(lat, lon, label) => {
+                engineRef.current?.relocateToGlobalCoordinates(lat, lon, label);
+              }}
+              onInterceptConvoy={(convoyId) => {
+                engineRef.current?.interceptGlobalConvoy(convoyId);
+              }}
+              onStepChartTransit={(mins) =>
+                engineRef.current ? engineRef.current.stepGlobalChartTransit(mins) : null
+              }
+              onReturnTo3D={() => switchView('orbit')}
             />
           )}
 
@@ -740,20 +776,21 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                     className="sr-mono"
                     style={{
                       fontSize: 10,
-                      color:
-                        p.cloaked || p.silentRunning
-                          ? '#38bdf8'
-                          : p.cloakCooldownSec > 0
-                            ? '#fbbf24'
-                            : '#fca5a5',
+                      color: (isSpace ? p.cloaked : p.caterpillarDrive || p.silentRunning)
+                        ? '#38bdf8'
+                        : p.cloakCooldownSec > 0
+                          ? '#fbbf24'
+                          : '#fca5a5',
                     }}
                   >
-                    {p.cloaked || p.silentRunning
+                    {(isSpace ? p.cloaked : p.caterpillarDrive || p.silentRunning)
                       ? isSpace
                         ? '👻 PHASE-CLOAKED (UNDETECTABLE)'
-                        : '👻 STEALTH CLOAK (UNDETECTABLE)'
+                        : '🔇 CATERPILLAR MHD (UNDETECTABLE)'
                       : p.cloakCooldownSec > 0
-                        ? `⚠ EXPOSED • CLOAK IN ${p.cloakCooldownSec.toFixed(1)}s`
+                        ? isSpace
+                          ? `⚠ EXPOSED • CLOAK IN ${p.cloakCooldownSec.toFixed(1)}s`
+                          : `⚠ TRANSIENT • MHD IN ${p.cloakCooldownSec.toFixed(1)}s`
                         : `EXPOSED (${p.radiatedNoiseDb}dB)`}
                   </span>
 
@@ -813,9 +850,30 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   </button>
                 </div>
 
-                {/* Mission / DEFCON Score Pill */}
-                <div className="sr-hud-panel sr-mono" style={{ padding: '4px 10px', fontSize: 10.5 }}>
-                  {(snapshot.mode === 'open_world' || snapshot.mode === 'classified_orders') && (
+                {/* Mission / DEFCON Score Pill + Live Global Ocean Coordinates */}
+                <div
+                  className="sr-hud-panel sr-mono sr-pointer-auto"
+                  style={{
+                    padding: '4px 10px',
+                    fontSize: 10.5,
+                    display: 'flex',
+                    gap: 8,
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  {!isSpace && (
+                    <span
+                      title="Open Real-World Global Ocean Chart [M]"
+                      onClick={() => switchView(viewMode === 'world_map' ? 'orbit' : 'world_map')}
+                      style={{ color: '#fde047', cursor: 'pointer', fontWeight: 700 }}
+                    >
+                      🌍 {snapshot.sector.coordinatesLabel}
+                    </span>
+                  )}
+                  {(snapshot.mode === 'open_world' ||
+                    snapshot.mode === 'real_world' ||
+                    snapshot.mode === 'classified_orders') && (
                     <span style={{ color: snapshot.defcon <= 2 ? '#f87171' : '#7dd3fc' }}>
                       DEFCON {snapshot.defcon} • ORDERS: {snapshot.ordersCompleted ?? 0} • SUNK:{' '}
                       {snapshot.sessionShipsSunk} ({(snapshot.sessionTonnageSunk / 1000).toFixed(0)}k
@@ -870,10 +928,14 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                     <span>
                       ⚠ {incomingTorpedoes.length} INCOMING {isSpace ? 'MISSILE' : 'TORPEDO'}!{' '}
                       {p.cloakCooldownSec > 0
-                        ? `CLOAK READY IN ${p.cloakCooldownSec.toFixed(1)}s!`
-                        : 'CLOAK NOW TO BREAK LOCK!'}
+                        ? isSpace
+                          ? `CLOAK READY IN ${p.cloakCooldownSec.toFixed(1)}s!`
+                          : `MHD READY IN ${p.cloakCooldownSec.toFixed(1)}s!`
+                        : isSpace
+                          ? 'CLOAK NOW TO BREAK LOCK!'
+                          : 'ENGAGE CATERPILLAR TO BREAK LOCK!'}
                     </span>
-                    {!p.cloaked && !p.silentRunning && (
+                    {!(isSpace ? p.cloaked : p.caterpillarDrive || p.silentRunning) && (
                       <button
                         type="button"
                         className="sr-tactical-btn active sr-pointer-auto"
@@ -882,12 +944,14 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                         onClick={() =>
                           isSpace
                             ? engineRef.current?.toggleCloak()
-                            : engineRef.current?.toggleSilentRunning()
+                            : engineRef.current?.toggleCaterpillarDrive()
                         }
                       >
                         {p.cloakCooldownSec > 0
                           ? `WAIT ${p.cloakCooldownSec.toFixed(1)}s`
-                          : '⚡ ENGAGE CLOAK'}
+                          : isSpace
+                            ? '⚡ ENGAGE CLOAK'
+                            : '🔇 CATERPILLAR MHD'}
                       </button>
                     )}
                   </div>
@@ -946,12 +1010,14 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                   throttle={p.throttle}
                   speedKnots={p.speedKnots}
                   silentRunning={p.silentRunning}
+                  caterpillarDrive={p.caterpillarDrive}
                   cloaked={p.cloaked}
                   cloakEnergyPct={p.cloakEnergyPct}
                   cloakCooldownSec={p.cloakCooldownSec}
                   cavitating={p.cavitating}
                   onSelectThrottle={(th) => engineRef.current?.setThrottle(th)}
                   onToggleSilent={() => engineRef.current?.toggleSilentRunning()}
+                  onToggleCaterpillar={() => engineRef.current?.toggleCaterpillarDrive()}
                   onToggleCloak={() => engineRef.current?.toggleCloak()}
                 />
 
@@ -1010,6 +1076,15 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
                 >
                   SONAR MAP
                 </button>
+                {!isSpace && (
+                  <button
+                    type="button"
+                    className={`sr-tactical-btn ${viewMode === 'world_map' ? 'active' : ''}`}
+                    onClick={() => switchView(viewMode === 'world_map' ? 'orbit' : 'world_map')}
+                  >
+                    🌍 WORLD MAP
+                  </button>
+                )}
                 {(snapshot.followedProjectileId || nukeWitnessActive) && (
                   <button
                     type="button"

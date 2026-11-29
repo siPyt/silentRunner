@@ -312,42 +312,45 @@ export function buildSubmarineMesh(classId: SubmarineClassId): SubmarineRig {
   const subPbr = getSubmarineAnechoicPbrSet();
 
   const hullMat = new THREE.MeshPhysicalMaterial({
-    color: classId === 'astute' ? '#cfd8e3' : '#d8e0ea',
+    color: classId === 'astute' ? '#dce5f0' : '#e4ecf5',
     map: subPbr.albedo,
     normalMap: subPbr.normal,
     normalScale: new THREE.Vector2(1.45, 1.45),
     roughnessMap: subPbr.roughness,
     metalnessMap: subPbr.metalness,
-    roughness: 1.0,
+    roughness: 0.92,
     metalness: 1.0,
-    clearcoat: 0.52,
-    clearcoatRoughness: 0.22,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.16,
+    envMapIntensity: 1.65,
     vertexColors: true,
   });
 
   const hullSurfaceMat = new THREE.MeshPhysicalMaterial({
-    color: classId === 'astute' ? '#cfd8e3' : '#d8e0ea',
+    color: classId === 'astute' ? '#dce5f0' : '#e4ecf5',
     map: subPbr.albedo,
     normalMap: subPbr.normal,
     normalScale: new THREE.Vector2(1.45, 1.45),
     roughnessMap: subPbr.roughness,
     metalnessMap: subPbr.metalness,
-    roughness: 1.0,
+    roughness: 0.92,
     metalness: 1.0,
-    clearcoat: 0.52,
-    clearcoatRoughness: 0.22,
+    clearcoat: 0.78,
+    clearcoatRoughness: 0.16,
+    envMapIntensity: 1.65,
   });
 
   const sailMat = new THREE.MeshPhysicalMaterial({
-    color: '#d8e0ea',
+    color: '#e4ecf5',
     map: getSailNumberTexture(hullNumber),
     normalMap: subPbr.normal,
     normalScale: new THREE.Vector2(1.2, 1.2),
     roughnessMap: subPbr.roughness,
-    roughness: 0.92,
-    metalness: 0.24,
-    clearcoat: 0.48,
-    clearcoatRoughness: 0.24,
+    roughness: 0.85,
+    metalness: 0.32,
+    clearcoat: 0.76,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 1.65,
     vertexColors: true,
   });
 
@@ -412,10 +415,10 @@ export function buildSubmarineMesh(classId: SubmarineClassId): SubmarineRig {
       hUv.push(u, t);
 
       // Baked Crevice & Keel Ambient Occlusion + subtle dark anti-fouling lower belly tint
-      const keelShade = THREE.MathUtils.lerp(0.46, 1.0, ny * 0.5 + 0.5);
+      const keelShade = THREE.MathUtils.lerp(0.62, 1.0, ny * 0.5 + 0.5);
       const sailRootAo =
         ny > 0.65 && sailDistZ < 1.0
-          ? THREE.MathUtils.lerp(0.36, 1.0, Math.min(1, sailDistZ * 0.85 + Math.abs(nx) * 1.4))
+          ? THREE.MathUtils.lerp(0.54, 1.0, Math.min(1, sailDistZ * 0.85 + Math.abs(nx) * 1.4))
           : 1.0;
       const ao = keelShade * sailRootAo;
       // Subtle red-oxide anti-fouling warmth on lower keel (ny < -0.25)
@@ -558,6 +561,31 @@ export function buildSubmarineMesh(classId: SubmarineClassId): SubmarineRig {
   const sailMesh = new THREE.Mesh(sailGeo, sailMat);
   sailMesh.position.set(0, hullRadius * 0.72, sailZ);
   root.add(sailMesh);
+
+  // Low-Observable NATO Electroluminescent "Slime-Strip" Formation & Running Lights
+  // Keeps bow, sail shoulders, and stern unmistakable in pitch-black night & deep abyssal trenches!
+  const slimeCyanMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const portNavMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
+  const stbdNavMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+
+  for (const side of [-1, 1]) {
+    const sailSlime = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 2.2), slimeCyanMat);
+    sailSlime.position.set(side * 0.56, hullRadius * 0.72 + sailHeight * 0.86, sailZ + 0.15);
+    root.add(sailSlime);
+
+    const navBeacon = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 8, 8),
+      side < 0 ? portNavMat : stbdNavMat,
+    );
+    navBeacon.position.set(side * 0.64, hullRadius * 0.72 + sailHeight * 0.68, sailZ + sailChord * 0.36);
+    root.add(navBeacon);
+  }
+
+  for (const zMark of [hullLength * 0.33, -hullLength * 0.04, -hullLength * 0.30]) {
+    const deckSlime = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.05, 1.35), slimeCyanMat);
+    deckSlime.position.set(0, hullRadius * 1.035, zMark);
+    root.add(deckSlime);
+  }
 
   // Sail Cap & Recessed Bridge Cockpit Coaming Slot
   const sailCapGeo = createHydrofoilGeometry(sailChord * 0.76, 0.2, 0.16);

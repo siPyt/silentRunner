@@ -29,6 +29,7 @@ namespace SilentRunning.Simulation
         public float Hull;
         public float MaxHull;
         public bool SilentRunning;
+        public bool CaterpillarDrive;
         public bool Cloaked;
         public float CloakEnergyPct = 100f;
         public float CloakCooldownSec;
@@ -378,7 +379,9 @@ namespace SilentRunning.Simulation
                 ? ThrottleSetting.AheadOneThird
                 : Player.Throttle;
 
-            float desiredSpeed = ThrottleRatios[(int)effThrottle] * spec.MaxSpeedKnots;
+            float desiredSpeed = Player.CaterpillarDrive
+                ? Mathf.Clamp(ThrottleRatios[(int)Player.Throttle] * spec.MaxSpeedKnots, -spec.MaxSpeedKnots * 0.3f, spec.MaxSpeedKnots * 0.82f)
+                : ThrottleRatios[(int)effThrottle] * spec.MaxSpeedKnots;
             Player.SpeedKnots = Mathf.MoveTowards(Player.SpeedKnots, desiredSpeed, 3.2f * dt);
 
             float flow = Mathf.Clamp(Mathf.Abs(Player.SpeedKnots) / 15f, 0.25f, 1.15f);
@@ -417,14 +420,15 @@ namespace SilentRunning.Simulation
             Player.Position.x += Mathf.Sin(rad) * fwdMps * dt;
             Player.Position.z += Mathf.Cos(rad) * fwdMps * dt;
 
-            // Indefinite Phase-Cloak / Acoustic Stealth Emitter (never wears off unless firing weapons!)
+            // Indefinite Space Phase-Cloak / Naval MHD Caterpillar Drive (never wears off unless firing weapons!)
             Player.CloakEnergyPct = 100f;
             Player.CloakCooldownSec = Mathf.Max(0f, Player.CloakCooldownSec - dt);
 
             float cavThresh = 11.5f + Player.DepthMeters * 0.07f;
-            Player.Cavitating = Mathf.Abs(Player.SpeedKnots) > cavThresh;
-            float quietMod = (Player.SilentRunning ? -8f : 0f) + (Player.Cloaked ? -26f : 0f);
-            Player.RadiatedNoiseDb = Mathf.RoundToInt(spec.BaseNoiseDb + quietMod + Mathf.Pow(Mathf.Abs(Player.SpeedKnots), 1.3f) * 0.65f + (Player.Cavitating ? 28f : 0f));
+            Player.Cavitating = Player.CaterpillarDrive ? false : Mathf.Abs(Player.SpeedKnots) > cavThresh;
+            float quietMod = (Player.SilentRunning ? -8f : 0f) + (Player.CaterpillarDrive ? -34f : 0f) + (Player.Cloaked ? -26f : 0f);
+            float spdNoise = Player.CaterpillarDrive ? Mathf.Min(3.5f, Mathf.Abs(Player.SpeedKnots) * 0.12f) : Mathf.Pow(Mathf.Abs(Player.SpeedKnots), 1.3f) * 0.65f;
+            Player.RadiatedNoiseDb = Mathf.Max(48, Mathf.RoundToInt(spec.BaseNoiseDb + quietMod + spdNoise + (Player.Cavitating ? 28f : 0f)));
 
             if (Player.DepthMeters > spec.TestDepthMeters && !Invulnerable)
             {
@@ -485,10 +489,12 @@ namespace SilentRunning.Simulation
                 v.PingCooldown = Mathf.Max(0f, v.PingCooldown - dt);
 
                 float dist = HorizontalDist(v.Position, Player.Position);
-                bool playerStealthed = Player.Cloaked || (Domain == TheaterDomain.Naval && Player.SilentRunning && !Player.Cavitating && Player.DepthMeters >= 10f);
+                bool playerStealthed = Domain == TheaterDomain.Space
+                    ? Player.Cloaked
+                    : (Player.CaterpillarDrive || (Player.SilentRunning && !Player.Cavitating && Player.DepthMeters >= 10f));
                 bool visualSpotted = Domain == TheaterDomain.Space
                     ? (!Player.Cloaked && dist < 4400f)
-                    : (Player.DepthMeters < 9f && dist < 1650f);
+                    : (!Player.CaterpillarDrive && Player.DepthMeters < 9f && dist < 1650f);
                 float detectRange = (Player.RadiatedNoiseDb - 76f) * 56f;
                 bool sensesPlayer = !playerStealthed && (visualSpotted || dist < detectRange);
 
@@ -627,7 +633,8 @@ namespace SilentRunning.Simulation
                     }
                     else
                     {
-                        if (Player.Cloaked || (Domain == TheaterDomain.Naval && Player.SilentRunning))
+                        bool stealthed = Domain == TheaterDomain.Space ? Player.Cloaked : (Player.CaterpillarDrive || Player.SilentRunning);
+                        if (stealthed)
                         {
                             p.TargetId = null;
                             desiredHdg = NormalizeDeg(p.HeadingDeg + 26f);
@@ -739,7 +746,8 @@ namespace SilentRunning.Simulation
                 }
                 else
                 {
-                    if (Player.Cloaked || (Domain == TheaterDomain.Naval && Player.SilentRunning)) continue;
+                    bool stealthed = Domain == TheaterDomain.Space ? Player.Cloaked : (Player.CaterpillarDrive || Player.SilentRunning);
+                    if (stealthed) continue;
                     Vector3 closest = ClosestPointOnSegment(prev, p.Position, Player.Position);
                     if (HorizontalDist(closest, Player.Position) <= 20f && Mathf.Abs(closest.y - Player.Position.y) <= 16f)
                     {
@@ -812,22 +820,66 @@ namespace SilentRunning.Simulation
 
         public bool ToggleStealthCloak()
         {
-            bool cur = Domain == TheaterDomain.Space ? Player.Cloaked : Player.SilentRunning;
-            if (!cur && Player.CloakCooldownSec > 0f)
+            if (Domain == TheaterDomain.Space)
             {
-                Emit("radio", Player.Position, 0.5f, $"Weapons transient settling — Cloak ready in {Player.CloakCooldownSec:F1}s!", true);
+                if (!Player.Cloaked && Player.CloakCooldownSec > 0f)
+                {
+                    Emit("radio", Player.Position, 0.5f, $"Weapons transient settling — Phase-Cloak ready in {Player.CloakCooldownSec:F1}s!", true);
+                    return false;
+                }
+                Player.Cloaked = !Player.Cloaked;
+                Emit("radio", Player.Position, 0.5f, Player.Cloaked ? "ACTIVE PHASE-CLOAK ENGAGED — Undetectable until weapons fire!" : "CLOAK DISENGAGED — Signature exposed.", false);
+                return Player.Cloaked;
+            }
+
+            if (!Player.CaterpillarDrive && Player.CloakCooldownSec > 0f)
+            {
+                Emit("radio", Player.Position, 0.5f, $"Shutter transient settling — MHD Caterpillar Drive ready in {Player.CloakCooldownSec:F1}s!", true);
                 return false;
             }
-            bool next = !cur;
-            Player.Cloaked = next;
-            if (Domain == TheaterDomain.Naval) Player.SilentRunning = next;
-            Emit("radio", Player.Position, 0.5f, next ? "STEALTH CLOAK ENGAGED — Undetectable until weapons fire!" : "CLOAK DISENGAGED — Signature exposed.", false);
-            return next;
+            Player.CaterpillarDrive = !Player.CaterpillarDrive;
+            Player.Cloaked = false;
+            Emit("radio", Player.Position, 0.5f, Player.CaterpillarDrive ? "MHD CATERPILLAR DRIVE ENGAGED — Zero cavitation, undetectable on sonar until weapons fire!" : "CATERPILLAR DRIVE SECURED — Main rotor engaged.", false);
+            return Player.CaterpillarDrive;
+        }
+
+        public void RelocateToSector(SectorDefinition nextSector)
+        {
+            Sector = nextSector;
+            Player.Position = new Vector3(0f, -Mathf.Min(Player.DepthMeters, nextSector.SeaFloorDepth - 18f), 0f);
+            Player.DepthMeters = -Player.Position.y;
+            Player.TargetDepthMeters = Player.DepthMeters;
+            Projectiles.Clear();
+            Decoys.Clear();
+            LandTargets.Clear();
+            foreach (var st in nextSector.StrategicTargets)
+            {
+                LandTargets.Add(new StrategicStrikeTarget
+                {
+                    Id = st.Id,
+                    Name = st.Name,
+                    CategoryLabel = st.CategoryLabel,
+                    Kind = st.Kind,
+                    Position = st.Position,
+                    BountyCredits = st.BountyCredits,
+                    StrategicTonnage = st.StrategicTonnage,
+                    Destroyed = false
+                });
+            }
+            SelectedLandTargetId = LandTargets.FirstOrDefault()?.Id;
+            Vessels.Clear();
+            SpawnVessel(VesselBlueprintId.ContainerShip, -190f, 820f, 95f, null, null, 0);
+            SpawnVessel(VesselBlueprintId.Supertanker, 260f, 1180f, 268f, null, null, 1);
+            SpawnVessel(VesselBlueprintId.AswFrigate, 120f, 1740f, 265f, null, null, 2);
+            SpawnVessel(VesselBlueprintId.GuidedDestroyer, -420f, 1980f, 110f, null, null, 3);
+            SelectedVesselId = Vessels.FirstOrDefault()?.Id;
+            Emit("radio", Player.Position, 1f, $"WORLD OCEAN TRANSIT -> {nextSector.Name} [{nextSector.Coordinates}] (Floor {nextSector.SeaFloorDepth}m).", false);
         }
 
         private void BreakStealthOnWeaponLaunch()
         {
             Player.Cloaked = false;
+            Player.CaterpillarDrive = false;
             Player.SilentRunning = false;
             Player.CloakCooldownSec = 3.2f;
             foreach (var v in Vessels)

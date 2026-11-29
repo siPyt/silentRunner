@@ -409,6 +409,13 @@ export class SubmarineSceneController {
         this.ocean.setTimeOfDay(snapshot.timeOfDay);
       }
       this.ocean.setMainlandVisible(snapshot.landTargets.length > 0);
+      if (this.nuclearFlashTimer <= 0) {
+        const darkOrSubmerged =
+          snapshot.timeOfDay === 'night' ||
+          snapshot.timeOfDay === 'storm' ||
+          snapshot.player.depthMeters > 14;
+        this.renderer.toneMappingExposure = darkOrSubmerged ? 1.26 : 1.08;
+      }
     }
 
     // 1. Sync Player Submarine / Space-Sub 3D Rig

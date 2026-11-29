@@ -49,6 +49,8 @@ namespace SilentRunning.UI
         private float _nukeWitnessTimer;
         private float _camShakeTimer;
         private float _vfxTrailTimer;
+        private Light _subKeyFillLight;
+        private Light _subRimSilhouetteLight;
 
         // Cached procedural UI styles & textures
         private bool _stylesReady;
@@ -93,6 +95,23 @@ namespace SilentRunning.UI
             var audioGo = new GameObject("NavalAudioSynth");
             audioGo.AddComponent<AudioSource>();
             _audio = audioGo.AddComponent<NavalAudioSynth>();
+
+            // Camera-relative HDRP moonlight & underwater rim/fill lights so dark anechoic submarines never vanish at night!
+            var keyGo = new GameObject("SubNightKeyLight");
+            _subKeyFillLight = keyGo.AddComponent<Light>();
+            _subKeyFillLight.type = LightType.Point;
+            _subKeyFillLight.range = 190f;
+            _subKeyFillLight.color = new Color(0.58f, 0.84f, 0.98f);
+            keyGo.AddComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>()
+                .SetIntensity(65000f, UnityEngine.Rendering.HighDefinition.LightUnit.Lumen);
+
+            var rimGo = new GameObject("SubNightRimLight");
+            _subRimSilhouetteLight = rimGo.AddComponent<Light>();
+            _subRimSilhouetteLight.type = LightType.Point;
+            _subRimSilhouetteLight.range = 180f;
+            _subRimSilhouetteLight.color = new Color(0.75f, 0.90f, 1.0f);
+            rimGo.AddComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>()
+                .SetIntensity(58000f, UnityEngine.Rendering.HighDefinition.LightUnit.Lumen);
 
             RefreshMenuShowroom();
         }
@@ -205,10 +224,16 @@ namespace SilentRunning.UI
             {
                 p.TargetDepthMeters = _sim.Sector.ThermoclineDepth + 55f;
                 if (_sim.Domain == TheaterDomain.Space) p.Cloaked = true;
+                else if (p.CloakCooldownSec <= 0f) p.CaterpillarDrive = true;
             }
             if (Input.GetKeyDown(KeyCode.Z) || Input.GetKeyDown(KeyCode.K))
             {
                 _sim.ToggleStealthCloak();
+            }
+            if (Input.GetKeyDown(KeyCode.M) || Input.GetKeyDown(KeyCode.Alpha5))
+            {
+                if (_sim.Domain == TheaterDomain.Naval)
+                    SwitchStation(_station == CameraStation.WorldMap ? CameraStation.BridgeOrbit : CameraStation.WorldMap);
             }
 
             if (Input.GetKeyDown(KeyCode.Space)) _sim.FireTorpedo();
@@ -385,7 +410,7 @@ namespace SilentRunning.UI
                 }
                 else
                 {
-                    if (_playerRig.Propeller != null)
+                    if (_playerRig.Propeller != null && !p.CaterpillarDrive)
                         _playerRig.Propeller.Rotate(0f, 0f, dt * p.SpeedKnots * 48f, Space.Self);
                     if (_playerRig.PeriscopeMast != null)
                     {
@@ -398,7 +423,17 @@ namespace SilentRunning.UI
                     if (_playerRig.RudderFin != null)
                         _playerRig.RudderFin.localRotation = Quaternion.Euler(0f, -p.RudderInput * 24f, 0f);
                     if (_playerRig.EngineOrBowLight != null)
-                        _playerRig.EngineOrBowLight.enabled = p.DepthMeters > 16f && !p.SilentRunning;
+                        _playerRig.EngineOrBowLight.enabled = p.DepthMeters > 16f && !p.SilentRunning && !p.CaterpillarDrive;
+
+                    if (_subKeyFillLight != null && _subRimSilhouetteLight != null && _cam != null)
+                    {
+                        Vector3 toCam = _cam.transform.position - p.Position;
+                        toCam.y = 0f;
+                        Vector3 n = toCam.sqrMagnitude > 0.01f ? toCam.normalized : Vector3.back;
+                        Vector3 right = new Vector3(-n.z, 0f, n.x);
+                        _subKeyFillLight.transform.position = p.Position + n * 14f + right * 16f + Vector3.up * 18f;
+                        _subRimSilhouetteLight.transform.position = p.Position - n * 24f - right * 14f + Vector3.up * 8f;
+                    }
                 }
             }
 
@@ -503,7 +538,7 @@ namespace SilentRunning.UI
             if (_vfxTrailTimer >= 0.06f)
             {
                 _vfxTrailTimer = 0f;
-                if (!isSpace && (Mathf.Abs(p.SpeedKnots) > 4f || p.Cavitating))
+                if (!isSpace && !p.CaterpillarDrive && (Mathf.Abs(p.SpeedKnots) > 4f || p.Cavitating))
                 {
                     float rad = p.HeadingDeg * Mathf.Deg2Rad;
                     _vfx.SpawnCavitationOrWake(p.Position - new Vector3(Mathf.Sin(rad) * 22f, 0f, Mathf.Cos(rad) * 22f), p.Cavitating ? 1.5f : 0.65f, false);
@@ -696,6 +731,8 @@ namespace SilentRunning.UI
 
             if (_station == CameraStation.SonarMap)
                 DrawFullSonarPlot();
+            else if (_station == CameraStation.WorldMap)
+                DrawWorldOceanGlobeOverlay();
             else
                 Draw3dWorldTargetReticles();
 
@@ -927,8 +964,8 @@ namespace SilentRunning.UI
             GUILayout.BeginArea(new Rect(topCenter.x + 8f, topCenter.y + 5f, topCenter.width - 16f, topCenter.height - 10f));
             GUILayout.BeginHorizontal();
             string stealthTag = isSpace
-                ? (p.Cloaked ? $"CLOAKED ({Mathf.RoundToInt(p.CloakEnergyPct)}%)" : $"UNCLOAKED ({p.RadiatedNoiseDb}dB)")
-                : (p.DepthMeters > _sim.Sector.ThermoclineDepth ? "BELOW LAYER" : $"NOISE {p.RadiatedNoiseDb}dB");
+                ? (p.Cloaked ? "PHASE-CLOAKED" : $"UNCLOAKED ({p.RadiatedNoiseDb}dB)")
+                : (p.CaterpillarDrive ? "CATERPILLAR MHD (UNDETECTABLE)" : $"NOISE {p.RadiatedNoiseDb}dB");
             GUILayout.Label($"HULL {Mathf.RoundToInt((p.Hull / p.MaxHull) * 100f)}%  |  {stealthTag}  |  DEFCON {_sim.Defcon}  |  SUNK {_sim.ShipsSunk}", _monoLabel);
             foreach (int ts in new[] { 1, 2, 4 })
             {
@@ -970,27 +1007,28 @@ namespace SilentRunning.UI
             if (GUILayout.Button("STBD 15° ►", _btnStyle, GUILayout.Height(26f))) p.TargetHeadingDeg = SilentRunningSimEngine.NormalizeDeg(p.TargetHeadingDeg + 15f);
             if (GUILayout.Button(isSpace ? "HIGH 12m" : "PERI 15m", _btnStyle, GUILayout.Height(26f))) p.TargetDepthMeters = 15f;
             if (GUILayout.Button(isSpace ? "LOW 42m" : "VLS 42m", _btnStyle, GUILayout.Height(26f))) p.TargetDepthMeters = 42f;
-            if (GUILayout.Button(isSpace ? (p.Cloaked ? "CLOAK ON" : "CLOAK OFF") : (p.SilentRunning ? "SILENT ON" : "SILENT"), (isSpace ? p.Cloaked : p.SilentRunning) ? _btnActiveStyle : _btnStyle, GUILayout.Height(26f)))
+            if (GUILayout.Button(isSpace ? (p.Cloaked ? "CLOAK ON" : "CLOAK [K]") : (p.CaterpillarDrive ? "CAT MHD ON" : "CAT MHD [K]"), (isSpace ? p.Cloaked : p.CaterpillarDrive) ? _btnActiveStyle : _btnStyle, GUILayout.Height(26f)))
             {
-                if (isSpace) p.Cloaked = !p.Cloaked;
-                else p.SilentRunning = !p.SilentRunning;
+                _sim.ToggleStealthCloak();
             }
             if (GUILayout.Button(isSpace ? "CLOAK DIVE" : "CRASH DIVE", _btnDangerStyle, GUILayout.Height(26f)))
             {
                 p.TargetDepthMeters = _sim.Sector.ThermoclineDepth + 55f;
                 if (isSpace) p.Cloaked = true;
+                else if (p.CloakCooldownSec <= 0f) p.CaterpillarDrive = true;
             }
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
 
             // BOTTOM-CENTER: Station Switcher
-            Rect botMid = new Rect(Screen.width * 0.5f - 175f, Screen.height - 52f, 350f, 38f);
+            Rect botMid = new Rect(Screen.width * 0.5f - 220f, Screen.height - 52f, 440f, 38f);
             GUI.Box(botMid, GUIContent.none, _panelStyle);
             GUILayout.BeginArea(new Rect(botMid.x + 6f, botMid.y + 5f, botMid.width - 12f, 28f));
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(isSpace ? "3D CRUISER" : "3D BRIDGE", _station == CameraStation.BridgeOrbit ? _btnActiveStyle : _btnStyle)) SwitchStation(CameraStation.BridgeOrbit);
             if (GUILayout.Button(isSpace ? "OPTICS" : "PERISCOPE", _station == CameraStation.Periscope ? _btnActiveStyle : _btnStyle)) SwitchStation(CameraStation.Periscope);
             if (GUILayout.Button("SONAR MAP", _station == CameraStation.SonarMap ? _btnActiveStyle : _btnStyle)) SwitchStation(CameraStation.SonarMap);
+            if (!isSpace && GUILayout.Button("WORLD MAP [M]", _station == CameraStation.WorldMap ? _btnActiveStyle : _btnStyle)) SwitchStation(CameraStation.WorldMap);
             if (GUILayout.Button(_nukeWitnessTimer > 0f ? "BLAST CAM" : "WEAPON CAM", _station == CameraStation.WeaponCam ? _btnActiveStyle : _btnStyle)) SwitchStation(CameraStation.WeaponCam);
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
@@ -1073,6 +1111,36 @@ namespace SilentRunning.UI
                 GUILayout.EndHorizontal();
                 GUILayout.EndArea();
             }
+        }
+
+        private void DrawWorldOceanGlobeOverlay()
+        {
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), _panelTex);
+            Rect card = new Rect(60f, 84f, Screen.width - 120f, Screen.height - 230f);
+            GUI.Box(card, GUIContent.none, _panelStyle);
+
+            GUILayout.BeginArea(new Rect(card.x + 18f, card.y + 14f, card.width - 36f, card.height - 28f));
+            GUILayout.Label("REAL-WORLD GLOBAL OCEAN NAVIGATION CHART // CRASH DIVE TRANSIT", _headerLabel);
+            GUILayout.Label($"CURRENT STATION: {_sim.Sector.Name}  [{_sim.Sector.Coordinates}]  •  FLOOR {_sim.Sector.SeaFloorDepth}m  •  LAYER {_sim.Sector.ThermoclineDepth}m", _monoLabel);
+            GUILayout.Space(10f);
+            GUILayout.Label("SELECT GLOBAL OCEAN WATERS TO TRAVERSE (ATLANTIC, BRITAIN, FRANCE, ARCTIC, GULF & PACIFIC):", _monoLabel);
+
+            var sectors = SilentRunningCatalog.BuildNavalSectors();
+            foreach (var sec in sectors)
+            {
+                bool active = sec.Id == _sim.Sector.Id;
+                if (GUILayout.Button($"{(active ? "► ACTIVE: " : "PLOT TRANSIT -> ")}{sec.Name}   [{sec.Coordinates}]   (Floor {sec.SeaFloorDepth}m)", active ? _btnActiveStyle : _btnStyle, GUILayout.Height(34f)))
+                {
+                    _env.ConfigureSector(sec);
+                    _sim.RelocateToSector(sec);
+                    SwitchStation(CameraStation.BridgeOrbit);
+                }
+            }
+
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("RETURN TO 3D BATTLE STATIONS", _btnDangerStyle, GUILayout.Height(36f)))
+                SwitchStation(CameraStation.BridgeOrbit);
+            GUILayout.EndArea();
         }
 
         private void SpawnAhead(VesselBlueprintId bpId)

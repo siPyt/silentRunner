@@ -162,17 +162,17 @@ export function getSubmarineAnechoicPbrSet(): PbrTextureSet {
       const grit = fbm(u * 40, v * 24, 3);
       const runoff = fbm(u * 54 + 4.1, v * 5.5, 3);
 
-      let r = 0.088;
-      let g = 0.098;
-      let b = 0.112;
+      let r = 0.195;
+      let g = 0.215;
+      let b = 0.245;
       if (patchedTile) {
-        r = 0.145;
-        g = 0.158;
-        b = 0.175;
+        r = 0.265;
+        g = 0.288;
+        b = 0.32;
       } else if (missingTile) {
-        r = 0.34;
-        g = 0.18;
-        b = 0.15;
+        r = 0.42;
+        g = 0.23;
+        b = 0.19;
       }
 
       const shade = 0.88 + tileHash * 0.16 + (grit - 0.5) * 0.16;
@@ -252,9 +252,9 @@ export function getSubmarineAnechoicPbrSet(): PbrTextureSet {
       const wetRough = limberVentSlot
         ? 0.92
         : zincAnode
-          ? 0.22
-          : clamp01(0.58 - clamp01(grit * 1.15 - scum * 0.6) * 0.42 + (seam ? 0.2 : 0));
-      const metal = zincAnode ? 0.96 : missingTile ? 0.86 : 0.16;
+          ? 0.2
+          : clamp01(0.46 - clamp01(grit * 1.15 - scum * 0.6) * 0.34 + (seam ? 0.2 : 0));
+      const metal = zincAnode ? 0.96 : missingTile ? 0.88 : 0.26;
       const rv = Math.round(wetRough * 255);
       const mv = Math.round(metal * 255);
       roughData[o] = rv;

@@ -1,6 +1,7 @@
 import { IonBadge, IonContent, IonPage } from '@ionic/react';
 import React, { useEffect, useState } from 'react';
 import { HeroShowroom3D } from '@/components/HeroShowroom3D';
+import { WorldOceanGlobeMap } from '@/components/WorldOceanGlobeMap';
 import type { EngineStartConfig } from '@/game/GameWorldEngine';
 import {
   SOLAR_SYSTEM_SECTORS,
@@ -9,6 +10,7 @@ import {
 } from '@/game/data/solarSystem';
 import { getEffectiveSubStats, SUBMARINE_BLUEPRINTS } from '@/game/data/submarines';
 import { THEATER_SECTORS, WW3_MISSIONS } from '@/game/data/theatersAndMissions';
+import { SECTOR_INITIAL_COORDS } from '@/game/data/worldGlobeData';
 import { careerStore } from '@/services/careerStore';
 import { platformService } from '@/services/platformService';
 import type {
@@ -33,7 +35,7 @@ const UPGRADE_TRACKS: Array<{
 }> = [
   {
     key: 'hullCoatingLevel',
-    navalTitle: 'Anechoic Stealth Tiles',
+    navalTitle: 'Anechoic Tiles & MHD Caterpillar Baffles',
     spaceTitle: 'Metamaterial Phase-Cloak Skin',
     effect: '-3.5 dB signature per tier',
     baseCost: 700,
@@ -133,6 +135,10 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
   const [domain, setDomain] = useState<TheaterDomain>('naval');
   const [activeTab, setActiveTab] = useState<HubTab>('open_world');
   const [selectedTheaterId, setSelectedTheaterId] = useState<string>(THEATER_SECTORS[0]!.id);
+  const [hubCoords, setHubCoords] = useState<{ lat: number; lon: number }>({
+    lat: 50.18,
+    lon: -1.45,
+  });
 
   useEffect(() => {
     void careerStore.hydrateNative();
@@ -156,7 +162,7 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
 
   const launchMode = (
     mode: EngineStartConfig['mode'],
-    opts?: { theaterId?: string; missionId?: string },
+    opts?: { theaterId?: string; missionId?: string; initialLat?: number; initialLon?: number },
   ) => {
     onLaunchSortie({
       domain,
@@ -165,6 +171,8 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
       upgrades: profile.upgrades[profile.selectedSubClass],
       theaterId: opts?.theaterId,
       missionId: opts?.missionId,
+      initialLat: opts?.initialLat,
+      initialLon: opts?.initialLon,
     });
   };
 
@@ -215,7 +223,7 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                   <div style={{ fontSize: 13, color: '#94a3b8' }}>
                     {domain === 'space'
                       ? 'Solar System Phase-Cloaking Stealth Cruiser — Hunt Moon Colony Convoys & Star-Fleets'
-                      : 'Modern 3D Nuclear Attack Submarine Combat — Open World Shipping & WW3 Naval Strike'}
+                      : 'Modern 3D Nuclear Attack Submarine — Red October MHD Caterpillar Drive & Real-World Global Ocean Patrol'}
                   </div>
                 </div>
 
@@ -302,7 +310,7 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                 [
                   {
                     id: 'open_world',
-                    label: domain === 'space' ? 'SOLAR SYSTEM MAP' : 'OPEN WORLD PATROL',
+                    label: domain === 'space' ? 'SOLAR SYSTEM MAP' : 'OPEN WORLD & REAL GLOBE',
                   },
                   { id: 'ww3', label: domain === 'space' ? 'SOLAR WAR MISSIONS' : 'WW3 MISSIONS' },
                   { id: 'sandbox', label: 'SANDBOX SPAWNER' },
@@ -321,9 +329,88 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
               ))}
             </div>
 
-            {/* TAB 1: OPEN WORLD PATROL / INTERACTIVE SOLAR SYSTEM COLONY MAP */}
+            {/* TAB 1: REAL-WORLD GLOBAL OCEAN CHART / OPEN WORLD PATROL / SOLAR SYSTEM MAP */}
             {activeTab === 'open_world' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {domain === 'naval' && (
+                  <div
+                    className="sr-glass-card"
+                    style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}
+                  >
+                    <WorldOceanGlobeMap
+                      mode="hub"
+                      hubCoords={hubCoords}
+                      onSelectHubCoords={(lat, lon, regId) => {
+                        setHubCoords({ lat, lon });
+                        if (THEATER_SECTORS.some((s) => s.id === regId)) {
+                          setSelectedTheaterId(regId);
+                        }
+                      }}
+                    />
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 10,
+                        paddingTop: 8,
+                        borderTop: '1px solid rgba(56, 189, 248, 0.2)',
+                      }}
+                    >
+                      <span className="sr-mono" style={{ fontSize: 11, color: '#7dd3fc' }}>
+                        🔇 MHD CATERPILLAR DRIVE EQUIPPED • PRESS [M] IN-GAME ANYTIME TO TRAVERSE ATLANTIC, BRITAIN &amp; FRANCE!
+                      </span>
+
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="sr-tactical-btn fire"
+                          style={{ padding: '11px 18px', fontSize: 12.5 }}
+                          onClick={() =>
+                            launchMode('real_world', {
+                              theaterId: selectedTheaterId,
+                              initialLat: hubCoords.lat,
+                              initialLon: hubCoords.lon,
+                            })
+                          }
+                        >
+                          🌍 LAUNCH REAL WORLD GLOBE →
+                        </button>
+                        <button
+                          type="button"
+                          className="sr-tactical-btn active"
+                          style={{ padding: '11px 16px', fontSize: 12.5 }}
+                          onClick={() =>
+                            launchMode('open_world', {
+                              theaterId: selectedTheaterId,
+                              initialLat: hubCoords.lat,
+                              initialLon: hubCoords.lon,
+                            })
+                          }
+                        >
+                          🌊 LAUNCH OPEN WORLD PATROL →
+                        </button>
+                        <button
+                          type="button"
+                          className="sr-tactical-btn"
+                          style={{ padding: '11px 15px', fontSize: 12 }}
+                          onClick={() =>
+                            launchMode('classified_orders', {
+                              theaterId: selectedTheaterId,
+                              initialLat: hubCoords.lat,
+                              initialLon: hubCoords.lon,
+                            })
+                          }
+                        >
+                          📡 CLASSIFIED ORDERS →
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {domain === 'space' && (
                   <div
                     className="sr-glass-card"
@@ -477,7 +564,11 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                       <div
                         key={sec.id}
                         className="sr-glass-card"
-                        onClick={() => setSelectedTheaterId(sec.id)}
+                        onClick={() => {
+                          setSelectedTheaterId(sec.id);
+                          const mapped = SECTOR_INITIAL_COORDS[sec.id];
+                          if (mapped) setHubCoords(mapped);
+                        }}
                         style={{
                           padding: 16,
                           cursor: 'pointer',

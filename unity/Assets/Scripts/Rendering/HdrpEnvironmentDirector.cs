@@ -119,9 +119,9 @@ namespace SilentRunning.Rendering
 
             _exposure = _profile.Add<Exposure>(true);
             _exposure.mode.Override(ExposureMode.Automatic);
-            _exposure.limitMin.Override(-1.5f);
+            _exposure.limitMin.Override(-4.2f);
             _exposure.limitMax.Override(14.5f);
-            _exposure.compensation.Override(0.15f);
+            _exposure.compensation.Override(0.28f);
 
             _tonemapping = _profile.Add<Tonemapping>(true);
             _tonemapping.mode.Override(TonemappingMode.ACES);
@@ -216,10 +216,10 @@ namespace SilentRunning.Rendering
                     break;
                 case TimeOfDayPreset.NightWatch:
                     _sunLight.transform.rotation = Quaternion.Euler(35f, -160f, 0f);
-                    _sunLight.intensity = 18f; // Cold moonlight
-                    _sunLight.color = new Color(0.62f, 0.76f, 0.95f);
+                    _sunLight.intensity = 220f; // Crisp Atlantic silver moonlight so wet submarine hull & swells read clearly
+                    _sunLight.color = new Color(0.68f, 0.82f, 0.98f);
                     _volClouds.cloudPreset = VolumetricClouds.CloudPresets.Cloudy;
-                    _fog.meanFreePath.Override(2400f);
+                    _fog.meanFreePath.Override(2600f);
                     if (_oceanWater != null) _oceanWater.largeWindSpeed = 30f;
                     break;
                 case TimeOfDayPreset.ArcticStorm:

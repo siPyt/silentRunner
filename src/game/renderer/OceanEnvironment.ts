@@ -89,46 +89,46 @@ const ATMOSPHERE_PRESETS: Record<TimeOfDay, NavalAtmospherePreset> = {
     envIntensity: 1.0,
   },
   night: {
-    elevationDeg: 18,
+    elevationDeg: 22,
     azimuthDeg: 168,
-    skyZenith: 0x030711,
-    skyHorizon: 0x0d1b2a,
-    fogColor: 0x08121e,
-    fogDensity: 0.00018,
-    waterDeep: 0x01050a,
-    waterScatter: 0x031824,
-    sunColor: 0x7ca5c9,
-    sunIntensity: 0.85,
-    hemiSky: 0x182b42,
-    hemiGround: 0x020812,
-    hemiIntensity: 0.65,
-    cloudCoverage: 0.50,
-    cloudDarkness: 0.82,
+    skyZenith: 0x050d1c,
+    skyHorizon: 0x162b42,
+    fogColor: 0x0c1b2c,
+    fogDensity: 0.00016,
+    waterDeep: 0x020913,
+    waterScatter: 0x062536,
+    sunColor: 0x9ec5e8,
+    sunIntensity: 1.85,
+    hemiSky: 0x2c4b6e,
+    hemiGround: 0x091a2c,
+    hemiIntensity: 1.18,
+    cloudCoverage: 0.48,
+    cloudDarkness: 0.74,
     waveScale: 0.95,
-    foamIntensity: 0.65,
+    foamIntensity: 0.72,
     hdriPath: '/textures/env/puresky_1k.hdr',
-    envIntensity: 0.35,
+    envIntensity: 0.85,
   },
   storm: {
-    elevationDeg: 13,
+    elevationDeg: 15,
     azimuthDeg: 152,
-    skyZenith: 0x0d151e,
-    skyHorizon: 0x384652,
-    fogColor: 0x2f3c47,
-    fogDensity: 0.00028,
-    waterDeep: 0x010910,
-    waterScatter: 0x052830,
-    sunColor: 0xaab8c4,
-    sunIntensity: 1.75,
-    hemiSky: 0x4b5b69,
-    hemiGround: 0x05131c,
-    hemiIntensity: 0.9,
+    skyZenith: 0x0f1924,
+    skyHorizon: 0x415261,
+    fogColor: 0x33424e,
+    fogDensity: 0.00026,
+    waterDeep: 0x020d17,
+    waterScatter: 0x07303a,
+    sunColor: 0xb8c7d4,
+    sunIntensity: 2.15,
+    hemiSky: 0x586b7c,
+    hemiGround: 0x091b28,
+    hemiIntensity: 1.15,
     cloudCoverage: 0.84,
-    cloudDarkness: 0.86,
+    cloudDarkness: 0.82,
     waveScale: 2.25,
     foamIntensity: 1.65,
     hdriPath: '/textures/env/puresky_1k.hdr',
-    envIntensity: 0.62,
+    envIntensity: 0.88,
   },
 };
 
@@ -582,6 +582,8 @@ export class OceanEnvironment {
   public readonly sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private subKeyLight: THREE.PointLight;
+  private subRimLight: THREE.PointLight;
+  private subFillLight: THREE.PointLight;
   private fog: THREE.FogExp2;
   private pmremGenerator: THREE.PMREMGenerator | null = null;
   private sunDirection = new THREE.Vector3(0.4, 0.42, -0.81).normalize();
@@ -615,8 +617,17 @@ export class OceanEnvironment {
     this.sunLight.shadow.bias = -0.00035;
 
     this.hemiLight = new THREE.HemisphereLight(0x89a5ba, 0x071c29, 1.15);
-    this.subKeyLight = new THREE.PointLight(0x5ea8c9, 1.8, 150, 1.2);
-    this.group.add(this.sunLight, this.sunLight.target, this.hemiLight, this.subKeyLight);
+    this.subKeyLight = new THREE.PointLight(0x8fd6f7, 2.8, 220, 0.8);
+    this.subRimLight = new THREE.PointLight(0xbbe6ff, 2.4, 210, 0.8);
+    this.subFillLight = new THREE.PointLight(0x468db3, 1.4, 165, 0.9);
+    this.group.add(
+      this.sunLight,
+      this.sunLight.target,
+      this.hemiLight,
+      this.subKeyLight,
+      this.subRimLight,
+      this.subFillLight,
+    );
 
     // 2. Raymarched 3D Volumetric Cloud & Atmospheric Sky Dome
     this.skyMat = new THREE.ShaderMaterial({
@@ -1169,8 +1180,65 @@ export class OceanEnvironment {
     this.sunLight.target.position.copy(focusAnchor);
     this.sunLight.target.updateMatrixWorld();
 
-    this.subKeyLight.position.set(focusAnchor.x, focusAnchor.y + 18, focusAnchor.z + 12);
-    this.subKeyLight.intensity = isUnderwater ? 2.2 : 0.45;
+    // 3-Point Camera-Relative Submarine Rig Lighting (Moonlight Key + Grazing Fresnel Rim + Keel Fill)
+    // Guarantees the dark anechoic hull, sail, VLS hatches & pump-jet stay crisp and readable in Night, Storm & Deep Water!
+    const toCamX = camera.position.x - focusAnchor.x;
+    const toCamZ = camera.position.z - focusAnchor.z;
+    const horizLen = Math.max(0.001, Math.hypot(toCamX, toCamZ));
+    const nx = toCamX / horizLen;
+    const nz = toCamZ / horizLen;
+    const rx = -nz;
+    const rz = nx;
+
+    const isNight = this.currentTimeOfDay === 'night';
+    const isLowLight =
+      isNight ||
+      this.currentTimeOfDay === 'storm' ||
+      this.currentTimeOfDay === 'sunset' ||
+      this.currentTimeOfDay === 'dawn';
+
+    const keyPower = isNight
+      ? 6.4
+      : isUnderwater
+        ? 4.8
+        : isLowLight
+          ? 4.0
+          : 1.5;
+    const rimPower = isNight
+      ? 5.8
+      : isUnderwater
+        ? 4.2
+        : isLowLight
+          ? 3.6
+          : 1.3;
+    const fillPower = isNight
+      ? 3.0
+      : isUnderwater
+        ? 2.4
+        : isLowLight
+          ? 1.9
+          : 0.7;
+
+    this.subKeyLight.position.set(
+      focusAnchor.x + nx * 12 + rx * 16,
+      focusAnchor.y + 18,
+      focusAnchor.z + nz * 12 + rz * 16,
+    );
+    this.subKeyLight.intensity = keyPower;
+
+    this.subRimLight.position.set(
+      focusAnchor.x - nx * 24 - rx * 14,
+      focusAnchor.y + 8,
+      focusAnchor.z - nz * 24 - rz * 14,
+    );
+    this.subRimLight.intensity = rimPower;
+
+    this.subFillLight.position.set(
+      focusAnchor.x + nx * 16 - rx * 10,
+      focusAnchor.y - 8,
+      focusAnchor.z + nz * 16 - rz * 10,
+    );
+    this.subFillLight.intensity = fillPower;
 
     const snowSnapX = Math.floor(camera.position.x / 240) * 240 + 120;
     const snowSnapZ = Math.floor(camera.position.z / 240) * 240 + 120;
