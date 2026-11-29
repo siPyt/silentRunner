@@ -1,10 +1,7 @@
 import {
   IonBadge,
-  IonButton,
   IonContent,
   IonPage,
-  IonSegment,
-  IonSegmentButton,
 } from '@ionic/react';
 import React, { useEffect, useState } from 'react';
 import type { EngineStartConfig } from '@/game/GameWorldEngine';
@@ -146,32 +143,35 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
               </div>
             </div>
 
-            {/* Mode Navigation Segment */}
-            <IonSegment
-              value={activeTab}
-              onIonChange={(e) => setActiveTab((e.detail.value as HubTab) ?? 'open_world')}
+            {/* Mode Navigation Bar */}
+            <div
+              className="sr-glass-card"
+              style={{
+                padding: 6,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                gap: 6,
+              }}
             >
-              <IonSegmentButton value="open_world">
-                <span className="sr-mono" style={{ fontSize: 12 }}>
-                  OPEN WORLD PATROL
-                </span>
-              </IonSegmentButton>
-              <IonSegmentButton value="ww3">
-                <span className="sr-mono" style={{ fontSize: 12 }}>
-                  WW3 MISSIONS
-                </span>
-              </IonSegmentButton>
-              <IonSegmentButton value="sandbox">
-                <span className="sr-mono" style={{ fontSize: 12 }}>
-                  SANDBOX SPAWNER
-                </span>
-              </IonSegmentButton>
-              <IonSegmentButton value="drydock">
-                <span className="sr-mono" style={{ fontSize: 12 }}>
-                  FLEET DRYDOCK
-                </span>
-              </IonSegmentButton>
-            </IonSegment>
+              {(
+                [
+                  { id: 'open_world', label: 'OPEN WORLD PATROL' },
+                  { id: 'ww3', label: 'WW3 MISSIONS' },
+                  { id: 'sandbox', label: 'SANDBOX SPAWNER' },
+                  { id: 'drydock', label: 'FLEET DRYDOCK' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`sr-tactical-btn ${activeTab === tab.id ? 'active' : ''}`}
+                  style={{ padding: '10px 8px', width: '100%' }}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
             {/* TAB 1: OPEN WORLD CAREER PATROL */}
             {activeTab === 'open_world' && (
@@ -241,15 +241,17 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                           <span className="sr-mono" style={{ fontSize: 11, color: '#cbd5e1' }}>
                             FLOOR {sec.waterDepthMeters}m • LAYER {sec.thermoclineDepthMeters}m
                           </span>
-                          <IonButton
-                            size="small"
+                          <button
+                            type="button"
+                            className="sr-tactical-btn active"
+                            style={{ padding: '8px 14px' }}
                             onClick={(e) => {
                               e.stopPropagation();
                               launchMode('open_world', { theaterId: sec.id });
                             }}
                           >
                             DEPLOY PATROL
-                          </IonButton>
+                          </button>
                         </div>
                       </div>
                     );
@@ -322,12 +324,14 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                         <div className="sr-mono" style={{ fontSize: 13, color: '#4ade80', fontWeight: 700 }}>
                           BOUNTY: +{m.rewardCredits.toLocaleString()} CR
                         </div>
-                        <IonButton
-                          color="warning"
+                        <button
+                          type="button"
+                          className="sr-tactical-btn fire"
+                          style={{ padding: '10px 16px' }}
                           onClick={() => launchMode('ww3_mission', { missionId: m.id })}
                         >
                           LAUNCH WW3 SORTIE
-                        </IonButton>
+                        </button>
                       </div>
                     </div>
                   );
@@ -351,13 +355,14 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                   from Golden Sunset to Raging Arctic Storm!
                 </p>
                 <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 16 }}>
-                  <IonButton
-                    size="large"
-                    color="primary"
+                  <button
+                    type="button"
+                    className="sr-tactical-btn active"
+                    style={{ padding: '12px 22px', fontSize: 13 }}
                     onClick={() => launchMode('sandbox', { theaterId: 'giuk_gap' })}
                   >
                     ENTER SANDBOX OCEAN RANGE
-                  </IonButton>
+                  </button>
                 </div>
               </div>
             )}
@@ -420,21 +425,25 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                         </div>
 
                         {unlocked ? (
-                          <IonButton
-                            fill={isSelected ? 'solid' : 'outline'}
+                          <button
+                            type="button"
+                            className={`sr-tactical-btn ${isSelected ? 'active' : ''}`}
+                            style={{ padding: '9px 14px', width: '100%' }}
                             disabled={isSelected}
                             onClick={() => careerStore.selectSubmarine(subId)}
                           >
                             {isSelected ? 'COMMANDING' : 'TAKE COMMAND'}
-                          </IonButton>
+                          </button>
                         ) : (
-                          <IonButton
-                            color="warning"
+                          <button
+                            type="button"
+                            className="sr-tactical-btn fire"
+                            style={{ padding: '9px 14px', width: '100%' }}
                             disabled={profile.credits < bp.unlockCostCredits}
                             onClick={() => careerStore.unlockSubmarine(subId, bp.unlockCostCredits)}
                           >
                             COMMISSION ({bp.unlockCostCredits.toLocaleString()} CR)
-                          </IonButton>
+                          </button>
                         )}
                       </div>
                     );
@@ -500,8 +509,10 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                               {trk.effect}
                             </div>
                           </div>
-                          <IonButton
-                            size="small"
+                          <button
+                            type="button"
+                            className="sr-tactical-btn active"
+                            style={{ padding: '8px 12px', width: '100%' }}
                             disabled={lvl >= 3 || profile.credits < nextCost}
                             onClick={() =>
                               careerStore.purchaseUpgrade(
@@ -512,7 +523,7 @@ export const CommandCenterPage: React.FC<CommandCenterPageProps> = ({ onLaunchSo
                             }
                           >
                             {lvl >= 3 ? 'MAX TIER' : `UPGRADE (${nextCost} CR)`}
-                          </IonButton>
+                          </button>
                         </div>
                       );
                     })}

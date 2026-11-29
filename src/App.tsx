@@ -1,14 +1,11 @@
 import { IonApp, setupIonicReact } from '@ionic/react';
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { CombatArenaPage } from '@/components/CombatArenaPage';
 import { CommandCenterPage } from '@/components/CommandCenterPage';
 import type { EngineStartConfig } from '@/game/GameWorldEngine';
 import { careerStore } from '@/services/careerStore';
 import { platformService } from '@/services/platformService';
 import { soundEngine } from '@/services/soundEngine';
-
-const CombatArenaPage = lazy(() =>
-  import('@/components/CombatArenaPage').then((m) => ({ default: m.CombatArenaPage })),
-);
 
 /* Core Ionic CSS required for Ionic components to work properly */
 import '@ionic/react/css/core.css';
@@ -39,29 +36,10 @@ export const App: React.FC = () => {
   return (
     <IonApp>
       {activeSortie ? (
-        <Suspense
-          fallback={
-            <div
-              className="sr-mono"
-              style={{
-                width: '100%',
-                height: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: '#020813',
-                color: '#00e5ff',
-              }}
-            >
-              INITIALIZING 3D SONAR & REACTOR SYSTEMS...
-            </div>
-          }
-        >
-          <CombatArenaPage
-            startConfig={activeSortie}
-            onExitToCommandCenter={() => setActiveSortie(null)}
-          />
-        </Suspense>
+        <CombatArenaPage
+          startConfig={activeSortie}
+          onExitToCommandCenter={() => setActiveSortie(null)}
+        />
       ) : (
         <CommandCenterPage onLaunchSortie={(cfg) => setActiveSortie(cfg)} />
       )}

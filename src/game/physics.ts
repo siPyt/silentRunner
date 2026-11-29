@@ -137,11 +137,11 @@ export function stepPlayerSubmarinePhysics(
     sub.periscopeRaised = false;
   }
 
-  // 4. Horizontal translation (0 deg = +Z North, 90 deg = +X East)
+  // 4. Horizontal translation (Three.js right-handed naval: 0 deg = -Z North, 90 deg = +X East)
   const headingRad = (sub.headingDeg * Math.PI) / 180;
   const forwardMps = sub.speedKnots * KNOTS_TO_WORLD_MPS;
   sub.position.x += Math.sin(headingRad) * forwardMps * dt;
-  sub.position.z += Math.cos(headingRad) * forwardMps * dt;
+  sub.position.z -= Math.cos(headingRad) * forwardMps * dt;
 
   // 5. Cavitation & Radiated Acoustic Signature (dB)
   const cavThreshold = getCavitationThresholdKnots(sub.depthMeters, stats.cavitationBonusKnots);

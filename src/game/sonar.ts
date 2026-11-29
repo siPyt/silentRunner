@@ -9,7 +9,7 @@ export function horizontalDistanceMeters(a: Vec3, b: Vec3): number {
 export function computeBearingDeg(from: Vec3, to: Vec3): number {
   const dx = to.x - from.x;
   const dz = to.z - from.z;
-  const rad = Math.atan2(dx, dz);
+  const rad = Math.atan2(dx, -dz);
   return normalizeHeading((rad * 180) / Math.PI);
 }
 

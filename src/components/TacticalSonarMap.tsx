@@ -103,7 +103,7 @@ export const TacticalSonarMap: React.FC<TacticalSonarMapProps> = ({
     const p = snapshot.player;
     const worldToScreen = (wx: number, wz: number) => ({
       sx: cx + (wx - p.position.x) * metersToPx,
-      sy: cy - (wz - p.position.z) * metersToPx,
+      sy: cy + (wz - p.position.z) * metersToPx,
     });
 
     // Own-Ship Submarine Vector & Desired Course Line
@@ -237,7 +237,7 @@ export const TacticalSonarMap: React.FC<TacticalSonarMapProps> = ({
     for (const v of snapshot.vessels) {
       if (v.destroyed || !v.detected) continue;
       const sx = cx + (v.position.x - p.position.x) * metersToPx;
-      const sy = cy - (v.position.z - p.position.z) * metersToPx;
+      const sy = cy + (v.position.z - p.position.z) * metersToPx;
       if (Math.hypot(clickX - sx, clickY - sy) <= 24) {
         onSelectTarget(v.id);
         return;
@@ -246,7 +246,7 @@ export const TacticalSonarMap: React.FC<TacticalSonarMapProps> = ({
 
     // Otherwise set submarine helm heading toward tapped water bearing
     const worldX = p.position.x + (clickX - cx) / metersToPx;
-    const worldZ = p.position.z - (clickY - cy) / metersToPx;
+    const worldZ = p.position.z + (clickY - cy) / metersToPx;
     const desiredBearing = computeBearingDeg(p.position, { x: worldX, y: 0, z: worldZ });
     onSetCourseHeading(desiredBearing);
   };

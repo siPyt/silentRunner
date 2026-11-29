@@ -44,7 +44,7 @@ export function spawnPlayerTorpedo(
     position: {
       x: player.position.x + Math.sin(bowRad) * 22,
       y: -player.depthMeters,
-      z: player.position.z + Math.cos(bowRad) * 22,
+      z: player.position.z - Math.cos(bowRad) * 22,
     },
     velocity: { x: 0, y: 0, z: 0 },
     headingDeg: player.headingDeg,
@@ -146,7 +146,7 @@ export function spawnEnemyTorpedo(
     position: {
       x: vessel.position.x + Math.sin(rad) * 28,
       y: -startDepth,
-      z: vessel.position.z + Math.cos(rad) * 28,
+      z: vessel.position.z - Math.cos(rad) * 28,
     },
     velocity: { x: 0, y: 0, z: 0 },
     headingDeg: bearing,
@@ -269,7 +269,7 @@ export function stepProjectiles(params: {
       const rad = (proj.headingDeg * Math.PI) / 180;
       const speedMps = proj.speedKnots * KNOTS_TO_WORLD_MPS;
       proj.position.x += Math.sin(rad) * speedMps * dt;
-      proj.position.z += Math.cos(rad) * speedMps * dt;
+      proj.position.z -= Math.cos(rad) * speedMps * dt;
     } else {
       // VLS Sub-Harpoon / Tactical Tomahawk multi-stage trajectory
       const target = vessels.find((v) => v.id === proj.targetId && !v.destroyed);
@@ -297,7 +297,7 @@ export function stepProjectiles(params: {
         proj.pitchDeg = 35;
         const rad = (proj.headingDeg * Math.PI) / 180;
         proj.position.x += Math.sin(rad) * 65 * dt;
-        proj.position.z += Math.cos(rad) * 65 * dt;
+        proj.position.z -= Math.cos(rad) * 65 * dt;
         if (proj.position.y >= 26) {
           proj.phase = 'sea_skim';
         }
@@ -322,7 +322,7 @@ export function stepProjectiles(params: {
         const rad = (proj.headingDeg * Math.PI) / 180;
         const missileMps = 148;
         proj.position.x += Math.sin(rad) * missileMps * dt;
-        proj.position.z += Math.cos(rad) * missileMps * dt;
+        proj.position.z -= Math.cos(rad) * missileMps * dt;
       }
     }
 

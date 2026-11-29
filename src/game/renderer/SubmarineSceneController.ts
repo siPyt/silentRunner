@@ -201,13 +201,13 @@ export class SubmarineSceneController {
     }
 
     const p = snapshot.player;
-    const playerYawRad = THREE.MathUtils.degToRad(p.headingDeg);
+    const playerHeadingRad = THREE.MathUtils.degToRad(p.headingDeg);
     this.playerRig.root.position.set(p.position.x, -p.depthMeters, p.position.z);
-    // Naval heading: 0 deg = +Z (North), 90 deg = +X (East) -> yaw around Y is Math.atan2(sin, cos)
+    // Right-handed naval: 0 deg = -Z (North), 90 deg = +X (East); local mesh bow = +Z -> yaw = PI - headingRad
     this.playerRig.root.rotation.order = 'YXZ';
-    this.playerRig.root.rotation.y = playerYawRad;
+    this.playerRig.root.rotation.y = Math.PI - playerHeadingRad;
     this.playerRig.root.rotation.x = -THREE.MathUtils.degToRad(p.pitchDeg);
-    this.playerRig.root.rotation.z = -THREE.MathUtils.degToRad(p.rollDeg);
+    this.playerRig.root.rotation.z = THREE.MathUtils.degToRad(p.rollDeg);
 
     // Animate pump-jet rotor & retractable photonic mast
     this.playerRig.propeller.rotation.z += dt * p.speedKnots * 0.85;
@@ -232,7 +232,7 @@ export class SubmarineSceneController {
         this.scene.add(rig.root);
       }
 
-      const yaw = THREE.MathUtils.degToRad(v.headingDeg);
+      const hdgRad = THREE.MathUtils.degToRad(v.headingDeg);
       let yPos = -v.depthMeters;
       let wavePitch = 0;
       let waveRoll = 0;
@@ -240,8 +240,8 @@ export class SubmarineSceneController {
       if (v.category !== 'submarine') {
         const waveCenter = this.ocean.getWaveHeightAt(v.position.x, v.position.z, snapshot.elapsedSec);
         const waveBow = this.ocean.getWaveHeightAt(
-          v.position.x + Math.sin(yaw) * 18,
-          v.position.z + Math.cos(yaw) * 18,
+          v.position.x + Math.sin(hdgRad) * 18,
+          v.position.z - Math.cos(hdgRad) * 18,
           snapshot.elapsedSec,
         );
         yPos = waveCenter - v.sinkingProgress * 28;
@@ -251,7 +251,7 @@ export class SubmarineSceneController {
 
       rig.root.position.set(v.position.x, yPos, v.position.z);
       rig.root.rotation.order = 'YXZ';
-      rig.root.rotation.y = yaw;
+      rig.root.rotation.y = Math.PI - hdgRad;
       rig.root.rotation.x =
         -THREE.MathUtils.degToRad(v.pitchDeg) - wavePitch + v.sinkingProgress * 0.42;
       rig.root.rotation.z =
@@ -283,7 +283,7 @@ export class SubmarineSceneController {
       }
       mesh.position.set(proj.position.x, proj.position.y, proj.position.z);
       mesh.rotation.order = 'YXZ';
-      mesh.rotation.y = THREE.MathUtils.degToRad(proj.headingDeg);
+      mesh.rotation.y = Math.PI - THREE.MathUtils.degToRad(proj.headingDeg);
       mesh.rotation.x = -THREE.MathUtils.degToRad(proj.pitchDeg);
     }
 
@@ -328,9 +328,9 @@ export class SubmarineSceneController {
         const sternOffset = 19;
         this.effects.spawnCavitationBubble(
           {
-            x: p.position.x - Math.sin(playerYawRad) * sternOffset,
+            x: p.position.x - Math.sin(playerHeadingRad) * sternOffset,
             y: -p.depthMeters,
-            z: p.position.z - Math.cos(playerYawRad) * sternOffset,
+            z: p.position.z + Math.cos(playerHeadingRad) * sternOffset,
           },
           p.cavitating ? 0.95 : 0.42,
         );
@@ -339,12 +339,12 @@ export class SubmarineSceneController {
       // Surface ship wakes & burning ship smoke
       for (const v of snapshot.vessels) {
         if (v.category !== 'submarine' && v.speedKnots > 3 && !v.destroyed) {
-          const vYaw = THREE.MathUtils.degToRad(v.headingDeg);
+          const vHdg = THREE.MathUtils.degToRad(v.headingDeg);
           const wy = this.ocean.getWaveHeightAt(v.position.x, v.position.z, snapshot.elapsedSec);
           this.effects.spawnWakeFoam(
-            v.position.x - Math.sin(vYaw) * 26,
+            v.position.x - Math.sin(vHdg) * 26,
             wy,
-            v.position.z - Math.cos(vYaw) * 26,
+            v.position.z + Math.cos(vHdg) * 26,
             8,
           );
         }
@@ -386,37 +386,37 @@ export class SubmarineSceneController {
       const mastTopY = -p.depthMeters + 9.2;
       const eyeY = p.depthMeters <= 22 ? Math.max(waveAtSub + 2.4, mastTopY) : mastTopY;
       this.camera.position.set(
-        p.position.x + Math.sin(playerYawRad) * 6.5,
+        p.position.x + Math.sin(playerHeadingRad) * 6.5,
         eyeY,
-        p.position.z + Math.cos(playerYawRad) * 6.5,
+        p.position.z - Math.cos(playerHeadingRad) * 6.5,
       );
       const bRad = THREE.MathUtils.degToRad(this.periscopeBearingDeg);
       const eRad = THREE.MathUtils.degToRad(this.periscopeElevationDeg);
       const lookTarget = new THREE.Vector3(
         this.camera.position.x + Math.sin(bRad) * Math.cos(eRad) * 500,
         this.camera.position.y + Math.sin(eRad) * 500,
-        this.camera.position.z + Math.cos(bRad) * Math.cos(eRad) * 500,
+        this.camera.position.z - Math.cos(bRad) * Math.cos(eRad) * 500,
       );
       this.camera.lookAt(lookTarget);
     } else if (this.viewMode === 'weapon' && snapshot.followedProjectileId) {
       const tracked = snapshot.projectiles.find((pr) => pr.id === snapshot.followedProjectileId);
       if (tracked) {
-        const wYaw = THREE.MathUtils.degToRad(tracked.headingDeg);
+        const wHdg = THREE.MathUtils.degToRad(tracked.headingDeg);
         this.camera.position.set(
-          tracked.position.x - Math.sin(wYaw) * 16,
+          tracked.position.x - Math.sin(wHdg) * 16,
           tracked.position.y + 4.2,
-          tracked.position.z - Math.cos(wYaw) * 16,
+          tracked.position.z + Math.cos(wHdg) * 16,
         );
         this.camera.lookAt(
-          tracked.position.x + Math.sin(wYaw) * 30,
+          tracked.position.x + Math.sin(wHdg) * 30,
           tracked.position.y,
-          tracked.position.z + Math.cos(wYaw) * 30,
+          tracked.position.z - Math.cos(wHdg) * 30,
         );
       } else {
-        this.updateOrbitCamera(playerWorldPos, playerYawRad);
+        this.updateOrbitCamera(playerWorldPos, playerHeadingRad);
       }
     } else {
-      this.updateOrbitCamera(playerWorldPos, playerYawRad);
+      this.updateOrbitCamera(playerWorldPos, playerHeadingRad);
     }
 
     // 7. Step VFX & Ocean shaders, then render
@@ -435,15 +435,15 @@ export class SubmarineSceneController {
     }
   }
 
-  private updateOrbitCamera(anchor: THREE.Vector3, subYawRad: number): void {
-    const combinedYaw = subYawRad + Math.PI + this.orbitYawRad;
+  private updateOrbitCamera(anchor: THREE.Vector3, subHeadingRad: number): void {
+    const backAngle = subHeadingRad + this.orbitYawRad;
     const horizDist = Math.cos(this.orbitPitchRad) * this.orbitDistance;
     const vertOffset = Math.sin(this.orbitPitchRad) * this.orbitDistance;
 
     this.camera.position.set(
-      anchor.x + Math.sin(combinedYaw) * horizDist,
+      anchor.x - Math.sin(backAngle) * horizDist,
       anchor.y + vertOffset,
-      anchor.z + Math.cos(combinedYaw) * horizDist,
+      anchor.z + Math.cos(backAngle) * horizDist,
     );
     this.camera.lookAt(anchor.x, anchor.y + 1.5, anchor.z);
   }

@@ -46,7 +46,7 @@ export function stepWorldVesselsAi(params: {
       }
       const rad = (v.headingDeg * Math.PI) / 180;
       v.position.x += Math.sin(rad) * v.speedKnots * KNOTS_TO_WORLD_MPS * dt;
-      v.position.z += Math.cos(rad) * v.speedKnots * KNOTS_TO_WORLD_MPS * dt;
+      v.position.z -= Math.cos(rad) * v.speedKnots * KNOTS_TO_WORLD_MPS * dt;
       continue;
     }
 
@@ -172,7 +172,7 @@ export function stepWorldVesselsAi(params: {
     const rad = (v.headingDeg * Math.PI) / 180;
     const moveMps = v.speedKnots * KNOTS_TO_WORLD_MPS;
     v.position.x += Math.sin(rad) * moveMps * dt;
-    v.position.z += Math.cos(rad) * moveMps * dt;
+    v.position.z -= Math.cos(rad) * moveMps * dt;
   }
 
   return events;

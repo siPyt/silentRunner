@@ -1,15 +1,4 @@
-import {
-  IonBadge,
-  IonButton,
-  IonContent,
-  IonHeader,
-  IonModal,
-  IonSegment,
-  IonSegmentButton,
-  IonTitle,
-  IonToggle,
-  IonToolbar,
-} from '@ionic/react';
+import { IonBadge } from '@ionic/react';
 import React from 'react';
 import { ALL_VESSEL_BLUEPRINTS } from '@/game/data/vessels';
 import type { SandboxSettings, TimeOfDay, VesselBlueprintId } from '@/types/game';
@@ -31,97 +20,121 @@ export const SandboxSpawnerModal: React.FC<SandboxSpawnerModalProps> = ({
   onSpawnCarrierGroup,
   onUpdateSettings,
 }) => {
+  if (!isOpen) return null;
+
   return (
-    <IonModal isOpen={isOpen} onDidDismiss={onClose}>
-      <IonHeader>
-        <IonToolbar>
-          <IonTitle className="sr-mono" style={{ fontSize: 15 }}>
+    <div
+      className="sr-pointer-auto"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 60,
+        background: 'rgba(2, 8, 19, 0.86)',
+        backdropFilter: 'blur(8px)',
+        display: 'flex',
+        flexDirection: 'column',
+        padding:
+          'calc(env(safe-area-inset-top, 0px) + 14px) 16px calc(env(safe-area-inset-bottom, 0px) + 16px)',
+      }}
+    >
+      <div
+        className="sr-glass-card"
+        style={{
+          maxWidth: 980,
+          width: '100%',
+          margin: '0 auto',
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        {/* Modal Header */}
+        <div
+          style={{
+            padding: '12px 16px',
+            borderBottom: '1px solid rgba(0, 229, 255, 0.24)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <span className="sr-mono" style={{ fontSize: 14, fontWeight: 700, color: '#67e8f9' }}>
             SANDBOX TACTICAL SPAWNER & ENVIRONMENT
-          </IonTitle>
-          <IonButton slot="end" fill="clear" onClick={onClose}>
+          </span>
+          <button type="button" className="sr-tactical-btn danger" onClick={onClose}>
             CLOSE
-          </IonButton>
-        </IonToolbar>
-      </IonHeader>
-      <IonContent className="ion-padding">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          </button>
+        </div>
+
+        {/* Scrollable Content */}
+        <div
+          style={{
+            padding: 16,
+            overflowY: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 16,
+          }}
+        >
           {/* Environment & Rules */}
           <div className="sr-glass-card" style={{ padding: 14 }}>
-            <div className="sr-mono" style={{ fontSize: 12, color: '#67e8f9', marginBottom: 8 }}>
+            <div className="sr-mono" style={{ fontSize: 11, color: '#67e8f9', marginBottom: 8 }}>
               SEA STATE & TIME OF DAY
             </div>
-            <IonSegment
-              value={settings.timeOfDay}
-              onIonChange={(e) =>
-                onUpdateSettings({ timeOfDay: (e.detail.value as TimeOfDay) ?? 'day' })
-              }
-            >
-              {(['dawn', 'day', 'sunset', 'night', 'storm'] as const).map((tod) => (
-                <IonSegmentButton key={tod} value={tod}>
-                  <span className="sr-mono" style={{ fontSize: 11 }}>
-                    {tod.toUpperCase()}
-                  </span>
-                </IonSegmentButton>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(['dawn', 'day', 'sunset', 'night', 'storm'] as TimeOfDay[]).map((tod) => (
+                <button
+                  key={tod}
+                  type="button"
+                  className={`sr-tactical-btn ${settings.timeOfDay === tod ? 'active' : ''}`}
+                  onClick={() => onUpdateSettings({ timeOfDay: tod })}
+                >
+                  {tod.toUpperCase()}
+                </button>
               ))}
-            </IonSegment>
+            </div>
 
             <div
               className="sr-mono"
-              style={{ fontSize: 12, color: '#67e8f9', margin: '14px 0 8px' }}
+              style={{ fontSize: 11, color: '#67e8f9', margin: '14px 0 8px' }}
             >
               ENEMY AI DISPOSITION
             </div>
-            <IonSegment
-              value={settings.aiAggression}
-              onIonChange={(e) =>
-                onUpdateSettings({
-                  aiAggression:
-                    (e.detail.value as SandboxSettings['aiAggression']) ?? 'realistic',
-                })
-              }
-            >
-              <IonSegmentButton value="passive">
-                <span className="sr-mono" style={{ fontSize: 11 }}>
-                  PASSIVE TARGETS
-                </span>
-              </IonSegmentButton>
-              <IonSegmentButton value="realistic">
-                <span className="sr-mono" style={{ fontSize: 11 }}>
-                  REALISTIC ASW
-                </span>
-              </IonSegmentButton>
-              <IonSegmentButton value="hostile">
-                <span className="sr-mono" style={{ fontSize: 11 }}>
-                  FULL HOSTILE
-                </span>
-              </IonSegmentButton>
-            </IonSegment>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(
+                [
+                  { id: 'passive', label: 'PASSIVE TARGETS' },
+                  { id: 'realistic', label: 'REALISTIC ASW' },
+                  { id: 'hostile', label: 'FULL HOSTILE' },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  className={`sr-tactical-btn ${settings.aiAggression === mode.id ? 'active' : ''}`}
+                  onClick={() => onUpdateSettings({ aiAggression: mode.id })}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
 
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                marginTop: 14,
-                gap: 12,
-                flexWrap: 'wrap',
-              }}
-            >
-              <IonToggle
-                checked={settings.infiniteAmmo}
-                onIonChange={(e) => onUpdateSettings({ infiniteAmmo: e.detail.checked })}
+            <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`sr-tactical-btn ${settings.infiniteAmmo ? 'active' : ''}`}
+                onClick={() => onUpdateSettings({ infiniteAmmo: !settings.infiniteAmmo })}
               >
-                <span className="sr-mono" style={{ fontSize: 12 }}>
-                  Infinite Weapons & Instant Reload
-                </span>
-              </IonToggle>
-              <IonToggle
-                checked={settings.invulnerable}
-                onIonChange={(e) => onUpdateSettings({ invulnerable: e.detail.checked })}
+                INFINITE AMMO: {settings.infiniteAmmo ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                className={`sr-tactical-btn ${settings.invulnerable ? 'active' : ''}`}
+                onClick={() => onUpdateSettings({ invulnerable: !settings.invulnerable })}
               >
-                <span className="sr-mono" style={{ fontSize: 12 }}>
-                  Invulnerable Submarine Hull
-                </span>
-              </IonToggle>
+                INVULNERABLE HULL: {settings.invulnerable ? 'ON' : 'OFF'}
+              </button>
             </div>
           </div>
 
@@ -146,15 +159,16 @@ export const SandboxSpawnerModal: React.FC<SandboxSpawnerModalProps> = ({
                 your bow.
               </div>
             </div>
-            <IonButton
-              color="warning"
+            <button
+              type="button"
+              className="sr-tactical-btn fire"
               onClick={() => {
                 onSpawnCarrierGroup();
                 onClose();
               }}
             >
               SPAWN STRIKE GROUP
-            </IonButton>
+            </button>
           </div>
 
           {/* Individual Vessel Spawner Grid */}
@@ -164,7 +178,7 @@ export const SandboxSpawnerModal: React.FC<SandboxSpawnerModalProps> = ({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
               gap: 10,
             }}
           >
@@ -208,9 +222,9 @@ export const SandboxSpawnerModal: React.FC<SandboxSpawnerModalProps> = ({
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <IonButton
-                    size="small"
-                    expand="block"
+                  <button
+                    type="button"
+                    className="sr-tactical-btn active"
                     style={{ flex: 1 }}
                     onClick={() => {
                       onSpawnVessel(bp.id, 1);
@@ -218,23 +232,23 @@ export const SandboxSpawnerModal: React.FC<SandboxSpawnerModalProps> = ({
                     }}
                   >
                     SPAWN 1x
-                  </IonButton>
-                  <IonButton
-                    size="small"
-                    fill="outline"
+                  </button>
+                  <button
+                    type="button"
+                    className="sr-tactical-btn"
                     onClick={() => {
                       onSpawnVessel(bp.id, 3);
                       onClose();
                     }}
                   >
                     CONVOY 3x
-                  </IonButton>
+                  </button>
                 </div>
               </div>
             ))}
           </div>
         </div>
-      </IonContent>
-    </IonModal>
+      </div>
+    </div>
   );
 };

@@ -92,24 +92,26 @@ export class GameWorldEngine {
         (s) => s.id === (mission ? mission.theaterId : config.theaterId ?? 'giuk_gap'),
       ) ?? THEATER_SECTORS[0]!;
 
+    const startDepth = config.mode === 'ww3_mission' ? 42 : 18;
+
     const player: PlayerSubmarineState = {
       classId: config.subClassId,
-      position: { x: 0, y: -48, z: 0 },
+      position: { x: 0, y: -startDepth, z: 0 },
       headingDeg: 0,
       targetHeadingDeg: 0,
       rudderInput: 0,
       speedKnots: 8,
       targetSpeedKnots: 8,
       throttle: 'AHEAD_1_3',
-      depthMeters: 48,
-      targetDepthMeters: 48,
+      depthMeters: startDepth,
+      targetDepthMeters: startDepth,
       pitchDeg: 0,
       rollDeg: 0,
       hullIntegrity: blueprint.maxHullIntegrity,
       maxHullIntegrity: blueprint.maxHullIntegrity,
       silentRunning: false,
       cavitating: false,
-      periscopeRaised: false,
+      periscopeRaised: startDepth <= 20,
       radiatedNoiseDb: this.subStats.baseNoiseDb,
       batteryReservePct: 100,
       torpedoReserve: blueprint.torpedoTubeCount * 4,
@@ -246,11 +248,11 @@ export class GameWorldEngine {
       z: number;
       heading: number;
     }> = [
-      { bp: 'container_ship', x: -550, z: 1650, heading: 95 },
-      { bp: 'supertanker', x: 420, z: 2250, heading: 270 },
-      { bp: 'mega_yacht', x: -950, z: 1350, heading: 65 },
-      { bp: 'lng_carrier', x: 1150, z: 2800, heading: 255 },
-      { bp: 'asw_frigate', x: 240, z: 2650, heading: 265 },
+      { bp: 'container_ship', x: -320, z: -1350, heading: 95 },
+      { bp: 'supertanker', x: 380, z: -1850, heading: 270 },
+      { bp: 'mega_yacht', x: -680, z: -1050, heading: 75 },
+      { bp: 'lng_carrier', x: 920, z: -2450, heading: 255 },
+      { bp: 'asw_frigate', x: 180, z: -2350, heading: 265 },
     ];
     for (const item of initialTraffic) {
       this.spawnVesselAt(item.bp, item.x, item.z, item.heading, false);
@@ -263,9 +265,9 @@ export class GameWorldEngine {
   }
 
   private populateStarterSandboxTargets(): void {
-    this.spawnVesselAt('container_ship', -380, 1450, 90, false);
-    this.spawnVesselAt('supertanker', 380, 1850, 270, false);
-    this.spawnVesselAt('guided_destroyer', 0, 2650, 180, false);
+    this.spawnVesselAt('container_ship', -320, -1250, 90, false);
+    this.spawnVesselAt('supertanker', 340, -1650, 270, false);
+    this.spawnVesselAt('guided_destroyer', 0, -2350, 180, false);
     this.pushEvent({
       type: 'radio_message',
       message:
@@ -281,9 +283,9 @@ export class GameWorldEngine {
 
     for (let i = 0; i < clampedCount; i++) {
       const spreadAngle = baseRad + (i - (clampedCount - 1) / 2) * 0.24;
-      const dist = 1350 + i * 260;
+      const dist = 1250 + i * 260;
       const x = player.position.x + Math.sin(spreadAngle) * dist;
-      const z = player.position.z + Math.cos(spreadAngle) * dist;
+      const z = player.position.z - Math.cos(spreadAngle) * dist;
       const heading = normalizeHeading(player.headingDeg + 90);
       const spawned = this.spawnVesselAt(blueprintId, x, z, heading, false);
       spawned.sonarQuality = 100;
@@ -303,13 +305,13 @@ export class GameWorldEngine {
   spawnCarrierStrikeGroup(): void {
     const p = this.state.player;
     const rad = (p.headingDeg * Math.PI) / 180;
-    const centerX = p.position.x + Math.sin(rad) * 2400;
-    const centerZ = p.position.z + Math.cos(rad) * 2400;
+    const centerX = p.position.x + Math.sin(rad) * 2200;
+    const centerZ = p.position.z - Math.cos(rad) * 2200;
 
     const cv = this.spawnVesselAt('aircraft_carrier', centerX, centerZ, 120, false);
-    this.spawnVesselAt('guided_destroyer', centerX - 520, centerZ - 380, 120, false);
-    this.spawnVesselAt('asw_frigate', centerX + 520, centerZ - 340, 120, false);
-    this.spawnVesselAt('kirov_battlecruiser', centerX, centerZ + 560, 120, false);
+    this.spawnVesselAt('guided_destroyer', centerX - 520, centerZ + 380, 120, false);
+    this.spawnVesselAt('asw_frigate', centerX + 520, centerZ + 340, 120, false);
+    this.spawnVesselAt('kirov_battlecruiser', centerX, centerZ - 560, 120, false);
     cv.sonarQuality = 100;
     cv.detected = true;
     cv.classified = true;
@@ -543,7 +545,7 @@ export class GameWorldEngine {
       position: {
         x: p.position.x - Math.sin(rad) * 18,
         y: -p.depthMeters,
-        z: p.position.z - Math.cos(rad) * 18,
+        z: p.position.z + Math.cos(rad) * 18,
       },
       depthMeters: p.depthMeters,
       remainingSec: 26,

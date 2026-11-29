@@ -52,7 +52,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
   const switchView = useCallback((nextView: CameraViewMode) => {
     const engine = engineRef.current;
     const ctrl = sceneCtrlRef.current;
-    if (!engine || !ctrl) return;
+    if (!engine) return;
 
     if (nextView === 'periscope') {
       const snap = engine.getSnapshot();
@@ -61,12 +61,12 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
       }
       const selected = snap.vessels.find((v) => v.id === snap.selectedTargetId);
       if (selected) {
-        ctrl.snapPeriscopeToBearing(selected.bearingDeg);
+        ctrl?.snapPeriscopeToBearing(selected.bearingDeg);
       } else {
-        ctrl.snapPeriscopeToBearing(snap.player.headingDeg);
+        ctrl?.snapPeriscopeToBearing(snap.player.headingDeg);
       }
     }
-    ctrl.setViewMode(nextView);
+    ctrl?.setViewMode(nextView);
     setViewMode(nextView);
   }, []);
 
@@ -76,13 +76,30 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     if (!host) return;
 
     const engine = new GameWorldEngine(startConfig);
-    const sceneCtrl = new SubmarineSceneController(host);
     engineRef.current = engine;
-    sceneCtrlRef.current = sceneCtrl;
     rewardsRecordedRef.current = false;
 
+    let sceneCtrl: SubmarineSceneController | null = null;
+    try {
+      sceneCtrl = new SubmarineSceneController(host);
+      sceneCtrlRef.current = sceneCtrl;
+    } catch (err) {
+      console.error('WebGL initialization fallback:', err);
+      sceneCtrlRef.current = null;
+    }
+
     const initialSnap = engine.getSnapshot();
-    setSnapshot({ ...initialSnap });
+    setSnapshot({
+      ...initialSnap,
+      player: {
+        ...initialSnap.player,
+        tubes: initialSnap.player.tubes.map((t) => ({ ...t })),
+      },
+      vessels: initialSnap.vessels.map((v) => ({ ...v })),
+      projectiles: initialSnap.projectiles.map((pr) => ({ ...pr })),
+      objectives: initialSnap.objectives.map((o) => ({ ...o })),
+      recentEvents: [...initialSnap.recentEvents],
+    });
 
     let animId = 0;
     let lastTime = performance.now();
@@ -94,7 +111,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
 
       engine.step(dt);
       const snap = engine.getSnapshot();
-      sceneCtrl.renderSnapshot(snap, dt);
+      sceneCtrl?.renderSnapshot(snap, dt);
 
       // Process sound & haptic triggers for new combat events
       soundEngine.updateAmbientReactorHum(
@@ -139,7 +156,9 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
       uiSyncAccum += dt;
       if (uiSyncAccum >= 0.08) {
         uiSyncAccum = 0;
-        setPeriscopeBearing(sceneCtrl.getPeriscopeBearingDeg());
+        if (sceneCtrl) {
+          setPeriscopeBearing(sceneCtrl.getPeriscopeBearingDeg());
+        }
         setSnapshot({
           ...snap,
           player: {
@@ -161,7 +180,7 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     return () => {
       cancelAnimationFrame(animId);
       soundEngine.updateAmbientReactorHum(0, false, true);
-      sceneCtrl.dispose();
+      sceneCtrl?.dispose();
       engineRef.current = null;
       sceneCtrlRef.current = null;
     };
@@ -269,58 +288,59 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
     careerStore.setAudioPreferences(next, prof.hapticsEnabled);
   };
 
-  if (!snapshot) return null;
-
-  const p = snapshot.player;
+  const p = snapshot?.player ?? null;
   const selectedTarget =
-    snapshot.vessels.find((v) => v.id === snapshot.selectedTargetId && !v.destroyed) ?? null;
+    snapshot?.vessels.find((v) => v.id === snapshot.selectedTargetId && !v.destroyed) ?? null;
   const selectedBp = selectedTarget ? VESSEL_BLUEPRINTS[selectedTarget.blueprintId] : null;
-  const incomingTorpedoes = snapshot.projectiles.filter(
-    (pr) => pr.ownerId !== 'player' && !pr.exploded,
-  );
-  const activeWireTorpedoes = snapshot.projectiles.filter(
-    (pr) => pr.ownerId === 'player' && pr.weaponType === 'mk48_torpedo' && pr.wireIntact,
-  );
-  const belowLayer = p.depthMeters > snapshot.thermoclineDepthMeters;
+  const incomingTorpedoes =
+    snapshot?.projectiles.filter((pr) => pr.ownerId !== 'player' && !pr.exploded) ?? [];
+  const activeWireTorpedoes =
+    snapshot?.projectiles.filter(
+      (pr) => pr.ownerId === 'player' && pr.weaponType === 'mk48_torpedo' && pr.wireIntact,
+    ) ?? [];
+  const belowLayer =
+    snapshot && p ? p.depthMeters > snapshot.thermoclineDepthMeters : false;
 
   return (
     <div
       className={`sr-arena-root ${viewMode === 'periscope' && periscopeSensor === 'flir' ? 'sr-flir-filter' : ''}`}
     >
-      {/* 3D Three.js WebGL Viewport */}
+      {/* 3D Three.js WebGL Viewport — always mounted so canvasHostRef is available on initial render */}
       <div ref={canvasHostRef} className="sr-canvas-host" />
 
-      {/* Tactical Sonar Map Fullscreen Station */}
-      {viewMode === 'sonar' && (
-        <TacticalSonarMap
-          snapshot={snapshot}
-          onSelectTarget={(id) => engineRef.current?.selectTarget(id)}
-          onSetCourseHeading={(hdg) => engineRef.current?.setTargetHeading(hdg)}
-        />
-      )}
+      {snapshot && p && (
+        <>
+          {/* Tactical Sonar Map Fullscreen Station */}
+          {viewMode === 'sonar' && (
+            <TacticalSonarMap
+              snapshot={snapshot}
+              onSelectTarget={(id) => engineRef.current?.selectTarget(id)}
+              onSetCourseHeading={(hdg) => engineRef.current?.setTargetHeading(hdg)}
+            />
+          )}
 
-      {/* Photonic Attack Periscope Reticle & Controls */}
-      {viewMode === 'periscope' && (
-        <PeriscopeOverlay
-          snapshot={snapshot}
-          bearingDeg={periscopeBearing}
-          zoom={periscopeZoom}
-          sensorMode={periscopeSensor}
-          selectedTarget={selectedTarget}
-          onChangeZoom={(z) => {
-            setPeriscopeZoom(z);
-            sceneCtrlRef.current?.setPeriscopeZoom(z);
-          }}
-          onToggleSensorMode={() =>
-            setPeriscopeSensor((prev) => (prev === 'optical' ? 'flir' : 'optical'))
-          }
-          onSnapToTarget={() => {
-            if (selectedTarget) {
-              sceneCtrlRef.current?.snapPeriscopeToBearing(selectedTarget.bearingDeg);
-            }
-          }}
-        />
-      )}
+          {/* Photonic Attack Periscope Reticle & Controls */}
+          {viewMode === 'periscope' && (
+            <PeriscopeOverlay
+              snapshot={snapshot}
+              bearingDeg={periscopeBearing}
+              zoom={periscopeZoom}
+              sensorMode={periscopeSensor}
+              selectedTarget={selectedTarget}
+              onChangeZoom={(z) => {
+                setPeriscopeZoom(z);
+                sceneCtrlRef.current?.setPeriscopeZoom(z);
+              }}
+              onToggleSensorMode={() =>
+                setPeriscopeSensor((prev) => (prev === 'optical' ? 'flir' : 'optical'))
+              }
+              onSnapToTarget={() => {
+                if (selectedTarget) {
+                  sceneCtrlRef.current?.snapPeriscopeToBearing(selectedTarget.bearingDeg);
+                }
+              }}
+            />
+          )}
 
       {/* HUD Overlay Layer */}
       <div className="sr-hud-layer">
@@ -845,6 +865,8 @@ export const CombatArenaPage: React.FC<CombatArenaPageProps> = ({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

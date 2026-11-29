@@ -46,6 +46,7 @@ function getAnechoicHullTexture(): THREE.CanvasTexture {
     ctx.strokeRect(108, 42, 40, 40);
   }
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(8, 3);
@@ -91,8 +92,6 @@ export function buildSubmarineMesh(classId: SubmarineClassId): SubmarineRig {
   const hullMat = new THREE.MeshStandardMaterial({
     color: classId === 'astute' ? '#1c2530' : '#202937',
     map: getAnechoicHullTexture(),
-    bumpMap: getAnechoicHullTexture(),
-    bumpScale: 0.06,
     roughness: 0.62,
     metalness: 0.34,
   });
@@ -480,11 +479,11 @@ export function buildVesselMesh(blueprintId: VesselBlueprintId): VesselRig {
       stripe.rotation.y = 0.08;
       root.add(stripe);
 
-      // Starboard Island Superstructure & Radar Mast
+      // Starboard Island Superstructure & Radar Mast (local -X = Starboard when bow +Z rotated to -Z North)
       const island = new THREE.Mesh(new THREE.BoxGeometry(5.2, 10.5, 18), navalGrayMat);
-      island.position.set(9.2, 13.5, -12);
+      island.position.set(-9.2, 13.5, -12);
       const radarSpinner = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.9, 0.7), darkMetalMat);
-      radarSpinner.position.set(9.2, 20.2, -12);
+      radarSpinner.position.set(-9.2, 20.2, -12);
       root.add(island, radarSpinner);
 
       // Parked Carrier Strike Jets
